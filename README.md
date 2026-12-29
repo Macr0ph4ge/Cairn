@@ -4,7 +4,8 @@ A private money tracker for iPhone. Your month is a wall, each category is a blo
 the space left at the top is what's left to spend.
 
 It is a small website that installs to the Home Screen and works offline. Records are kept on
-the phone and, if you turn on cloud storage, in a database in your own Cloudflare account.
+the phone and, if you turn on cloud storage, in a database in your own Cloudflare account. You can
+share it with others, and everyone has their own records.
 
 `site/` is the whole app. Upload it as it is; there is nothing to build.
 
@@ -27,23 +28,49 @@ drop the `site` folder in. The address stays the same and your records carry ove
    then **D1 database bindings**.
 3. Set the variable name to `DB`, in capitals, and pick the database.
 4. Choose **Create a new deployment** and drop `site` in again, so the change takes effect.
-5. In Cairn, open **Settings**, then **Cloud storage**, and choose a password. Do this straight
-   away: the first password set is the one that counts.
+5. In Cairn, open **Settings**, then **Cloud storage**, and choose a name and a password. Do this
+   straight away: the first person to do it owns the database.
 
-Cairn makes its own tables. On another device, open the app and choose
-**I already have records in the cloud**.
+Cairn makes its own tables. On another device, open the app and choose **Sign in**.
 
-**Reading your records.** In the database's console, run
-`SELECT * FROM entries ORDER BY date DESC;`
+**Reading the records.** In the database's console, run
+`SELECT * FROM entries ORDER BY person, date DESC;`
 
-**Forgotten password.** In the console, run `DELETE FROM login;` and choose a new one in Cairn.
-Your records are not affected.
+**Forgotten password.** If you're still signed in somewhere, choose a new one there: **Settings**,
+**Cloud storage**, **Change your name or password**. If not, make up a code from capital letters and
+numbers, put it in place of `MYCODE234` below, and run this in the console. Then choose **Sign in**
+and **I have an invitation** in Cairn, and enter your code. Your records are not affected.
+
+    UPDATE people SET code = 'MYCODE234', code_ends = 9999999999999 WHERE owner = 1;
 
 **Undoing a mistake.** D1 can put a database back to any point in the last 7 days on the free
 plan. Look for Time Travel in Cloudflare's documentation.
 
-**Who can see them.** Nothing can be read without the password, or without access to your
+**Who can see them.** Nothing can be read without a password, or without access to your
 Cloudflare account. Records are not encrypted from Cloudflare itself.
+
+## Share it with others
+
+Each person has their own name, password and records, and can't see anyone else's. Only people you
+invite can join.
+
+1. In Cairn, open **Settings**, then **People**, and choose **Invite someone**. Enter their name.
+2. Tap **Send it**. The message has a link and a code, which works once within 7 days.
+3. They open the link. On an iPhone they add Cairn to the Home Screen first, and enter the code there.
+
+If someone forgets their password, tap their name in **People** and choose **Make a code**. **Remove**
+deletes their records from the database for good.
+
+You run the database, so you could read everyone's records in Cloudflare. Cairn tells people this
+before they join.
+
+**Sharing a phone.** Sign out in **Settings**, **Cloud storage** before someone else signs in. That
+clears your records from the phone, and they come back when you next sign in.
+
+## Only recording income and expenses?
+
+Turn off **Accounts** in **Settings**. Balances, net worth and moving money disappear from every
+screen. Nothing is deleted, so you can turn it on again at any time.
 
 ## Install it on the iPhone
 
@@ -64,8 +91,7 @@ because the iPhone only reads that setting then.
    **Settings**. If **Cloud storage** says On, open it and check that everything is saved.
    Otherwise choose **Save a backup file**, then **Save to Files**.
 2. Delete Cairn from the Home Screen and add it again with the steps above.
-3. Sign in with **I already have records in the cloud**. Or tap **Start**, then use **Settings**,
-   **Restore from a backup file**.
+3. Choose **Sign in**. Or tap **Start**, then use **Settings**, **Restore from a backup file**.
 
 ## Bring in records from Money Tracker
 
@@ -74,7 +100,7 @@ because the iPhone only reads that setting then.
    amount.
 3. Check the preview, the categories and the accounts, then bring them in.
 4. Compare the month's total in **Insights** with the old app.
-5. At the end, open each account and set what it holds today. Cairn works out the rest.
+5. If you use accounts, open each one at the end and set what it holds today. Cairn works out the rest.
 
 Bringing in the same thing twice adds nothing, and an import can be removed again from the same
 screen.
@@ -105,7 +131,8 @@ next time it opens on your phone.
   says what went wrong.
 - **Any branch other than the main one** is checked but not deployed.
 - **To go back to an earlier version**, open the project's **Deployments** in Cloudflare and choose
-  **Rollback to this deployment** from that version's menu.
+  **Rollback to this deployment** from that version's menu. Versions before 3.0 can't read the
+  database as it is now. They start a new one beside it, and phones ask for a password to fill it.
 - **After changing how something looks**, check it on the iPhone too. The checks run in Chrome, and
   Safari can differ.
 
@@ -131,6 +158,18 @@ The project has to exist in Cloudflare first, as in **Put it online** above. The
 The database stays connected as it is. A private repository is best, because each run's log shows
 the app's address.
 
+### What's in the database
+
+- `people` has a row for everyone who can sign in. Passwords aren't in it, only a fingerprint that
+  can't be turned back into one.
+- `person_records` has every record as JSON, beside whose it is, its kind and its id. The app can
+  change what it keeps without the database having to change too, which matters when some phones are
+  still on an older version.
+- `entries` isn't a table but a view, which shows the records as plain columns for reading.
+
+A database from before version 3.0 is brought up to date by itself, the first time the new version
+runs. Everything in it becomes yours, under the name **Cairn** until you choose another.
+
 ### Without GitHub
 
 Raise `VERSION` at the top of `site/sw.js`, because phones keep the old copy until it changes. Then
@@ -147,4 +186,4 @@ If `node` isn't found but Visual Studio is installed, it comes with a copy. Look
 `MSBuild\Microsoft\VisualStudio\NodeJs` inside the Visual Studio folder.
 
 - `http://localhost:8420/` is the app, and `http://localhost:8420/?demo` has sample records.
-- `node tests/run.mjs` runs every check GitHub does, in about 20 seconds. It needs Google Chrome.
+- `node tests/run.mjs` runs every check GitHub does, in about half a minute. It needs Google Chrome.

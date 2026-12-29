@@ -3,15 +3,18 @@
 import { attempt, confirmSheet, h, toast } from '../dom.js';
 import { icon } from '../icons.js';
 import { BackupError, makeBackup, readBackup, saveFile, toCsv } from '../backup.js';
-import { cloudIcon, cloudState, leaveCloud } from '../cloud.js';
-import { block, categoryBlock, empty, heading, innerBar, nativePicker, page, segmented, stage } from '../components.js';
+import { cloudIcon, cloudState, signOut } from '../cloud.js';
+import {
+  actionRow, block, categoryBlock, empty, heading, innerBar, linkRow, nativePicker, page, segmented, stage, switchRow,
+} from '../components.js';
 import { ago, dayInText, today } from '../dates.js';
 import { THEMES } from '../defaults.js';
 import { currencyChoices, money } from '../money.js';
-import { DEVICE, protectStorage } from '../platform.js';
+import { DEVICE, isDemo, protectStorage } from '../platform.js';
 import { EVERY } from '../repeats.js';
 import {
-  account, addNewStarters, category, cloudLogin, device, entries, postDue, repeats, replaceEverything, saveDevice, saveSettings, settings, unsavedCount,
+  account, addNewStarters, category, cloudLogin, device, entries, postDue, repeats, replaceEverything, saveDevice, saveSettings, settings,
+  unsavedCount, usesAccounts,
 } from '../store.js';
 import { ui } from '../ui.js';
 import { openEntry } from './entry.js';
@@ -24,10 +27,6 @@ const counted = (n) => `${n} ${n === 1 ? 'entry' : 'entries'}`;
 export function settingsView() {
   const config = settings();
   const cloud = cloudState();
-  const link = (picture, hue, label, detail, href) => h('a', { class: 'row plain pictured', href },
-    block(picture, hue, 'small'), h('span', { class: 'row-title' }, label), h('span', { class: 'row-value' }, detail), icon('right', 18));
-  const action = (label, detail, onclick, danger) => h('button', { class: 'row plain', onclick },
-    h('span', { class: 'row-text' }, h('span', { class: danger ? 'row-title danger-text' : 'row-title' }, label), detail && h('span', { class: 'row-detail' }, detail)));
   const choice = (label, value, options, onpick) => {
     const select = nativePicker('select', { 'aria-label': label, value, onchange: () => onpick(select.value) },
       options.map(([key, name]) => h('option', { value: key }, name)));
@@ -56,14 +55,19 @@ export function settingsView() {
         segmented('Appearance', APPEARANCES, device().appearance, (appearance) => attempt(() => saveDevice({ appearance })))),
 
       h('div', { class: 'card' },
-        link(cloudIcon(cloud), cloud.problem ? 'amber' : 'sky', 'Cloud storage', !cloud.on ? 'Off' : cloud.problem ? 'Needs attention' : cloud.waiting ? 'Waiting' : 'On', '#/cloud'),
-        link('file', 'mint', 'Bring in old records', null, '#/import'),
-        link('tag', 'pink', 'Categories', null, '#/categories'),
-        link('repeat', 'lilac', 'Repeats', repeats().length ? String(repeats().length) : 'None', '#/repeats')),
+        linkRow(cloudIcon(cloud), cloud.problem ? 'amber' : 'sky', 'Cloud storage', !cloud.on ? 'Off' : cloud.problem ? 'Needs attention' : cloud.waiting ? 'Waiting' : 'On', '#/cloud'),
+        !isDemo && (!cloud.on || cloud.me?.owner) && linkRow('people', 'amber', 'People', null, '#/people'),
+        linkRow('file', 'mint', 'Bring in old records', null, '#/import'),
+        linkRow('tag', 'pink', 'Categories', null, '#/categories'),
+        linkRow('repeat', 'lilac', 'Repeats', repeats().length ? String(repeats().length) : 'None', '#/repeats')),
 
       h('section', {},
         heading('Preferences'),
         h('div', { class: 'card' },
+          switchRow('Accounts', usesAccounts() ? 'Balances, net worth and moving money' : 'Off. Just what you spend and receive',
+            usesAccounts(), async (on) => {
+              if (await attempt(() => saveSettings({ useAccounts: on }))) toast(on ? 'Accounts are back, just as they were' : 'Accounts are hidden. Nothing was deleted.');
+            }),
           choice('Currency', config.currency, currencyChoices().map(({ code, name }) => [code, `${name} (${code})`]), async (currency) => {
             const sure = !entries().length || await confirmSheet({
               title: `Switch to ${currency}?`,
@@ -84,13 +88,14 @@ export function settingsView() {
         h('div', { class: 'card' },
           h('div', { class: 'row plain' }, h('span', { class: 'row-text' },
             h('span', { class: 'row-title' }, `${counted(entries().length)} on this ${DEVICE}`), protection)),
-          action('Save a backup file', backupAge(), saveBackup),
-          action('Restore from a backup file', 'Replaces what’s here with the backup', restoreBackup),
-          action('Export for a spreadsheet', 'A CSV file for Excel, Numbers or Sheets', async () => {
+          actionRow('Save a backup file', backupAge(), saveBackup),
+          actionRow('Restore from a backup file', 'Replaces what’s here with the backup', restoreBackup),
+          actionRow('Export for a spreadsheet', 'A CSV file for Excel, Numbers or Sheets', async () => {
             if (!entries().length) return toast('There’s nothing to export yet.');
             await attempt(() => saveFile(`cairn-entries-${today()}.csv`, toCsv(), 'text/csv'), 'The file couldn’t be created.');
           }),
-          action(`Erase this ${DEVICE}’s copy`, null, eraseAll, true)))),
+          // Signed in, signing out does this and keeps the copy in the database.
+          !cloud.on && actionRow('Erase everything', `Removes it all from this ${DEVICE}`, eraseAll, true)))),
   ];
 }
 
@@ -153,22 +158,14 @@ const restoreBackup = () => pickFile('.json,application/json', async (file) => {
 });
 
 async function eraseAll() {
-  const inCloud = Boolean(cloudLogin());
   const sure = await confirmSheet({
-    title: `Erase this ${DEVICE}’s copy?`,
-    body: `This removes ${counted(entries().length)} and all your accounts, budgets and categories from this ${DEVICE}. ${inCloud
-      ? 'The copy in your Cloudflare database stays, and you can sign in to it again.'
-      : `It can’t be undone${device().backedUpAt ? '' : ', and you have no backup'}.`}`,
+    title: 'Erase everything?',
+    body: `This removes ${counted(entries().length)} and all your budgets and categories from this ${DEVICE}. It can’t be undone${device().backedUpAt ? '' : ', and you have no backup'}.`,
     action: 'Erase',
     danger: true,
     cancel: 'Keep my records',
   });
-  if (!sure) return;
-  await attempt(async () => {
-    history.replaceState({ depth: 0 }, '', '#/');
-    await leaveCloud(); // first, so that erasing here is never passed on to the database
-    await replaceEverything({});
-  });
+  if (sure && await attempt(() => signOut({ clear: true }))) location.replace('./');
 }
 
 export function repeatsView() {
@@ -183,7 +180,7 @@ export function repeatsView() {
           h('span', { class: 'row-text' },
             h('span', { class: 'row-title' }, rule.note || c?.name || 'Moved money'),
             h('span', { class: 'row-detail' }, `Next ${dayInText(rule.next)}`),
-            h('span', { class: 'row-detail' }, `${EVERY[rule.every]} · ${account(rule.accountId)?.name}`)),
+            h('span', { class: 'row-detail' }, usesAccounts() ? `${EVERY[rule.every]} · ${account(rule.accountId)?.name}` : EVERY[rule.every])),
           h('span', { class: 'row-amount', 'data-tone': rule.type === 'income' ? 'good' : null },
             money(rule.type === 'expense' ? -rule.units : rule.units, { symbol: false, sign: rule.type === 'transfer' ? 'none' : 'both' })));
       }))

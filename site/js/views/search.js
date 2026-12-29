@@ -3,14 +3,15 @@
 import { h } from '../dom.js';
 import { dayGroups, empty, innerBar, stage } from '../components.js';
 import { money, toNumber } from '../money.js';
-import { account, category, entries, totals } from '../store.js';
+import { account, category, entries, totals, usesAccounts } from '../store.js';
 
 let query = ''; // kept so that coming back from an entry shows the same results
 
 export function searchView() {
   const results = h('div', { class: 'page-inner' });
+  const accounts = usesAccounts();
   const input = h('input', {
-    class: 'field', type: 'search', placeholder: 'Note, category, account or amount', 'aria-label': 'Search entries',
+    class: 'field', type: 'search', placeholder: accounts ? 'Note, category, account or amount' : 'Note, category or amount', 'aria-label': 'Search entries',
     autocomplete: 'off', enterkeyhint: 'search', value: query, 'data-key': 'search',
     oninput: () => { query = input.value; update(); },
     onkeydown: (event) => { if (event.key === 'Enter') input.blur(); },
@@ -23,7 +24,7 @@ export function searchView() {
       return;
     }
     const found = entries().filter((e) => {
-      const text = [e.note, category(e.categoryId)?.name, account(e.accountId)?.name, account(e.toAccountId)?.name]
+      const text = [e.note, category(e.categoryId)?.name, ...(accounts ? [account(e.accountId)?.name, account(e.toAccountId)?.name] : [])]
         .filter(Boolean).join(' ').toLowerCase();
       const amount = toNumber(e.units).toFixed(2);
       return words.every((word) => text.includes(word) || amount.startsWith(word.replaceAll(',', '')));

@@ -264,6 +264,11 @@ button.icon-button:active { background: color-mix(in oklab, currentColor 14%, tr
 .row.plain.pictured + .row.plain.pictured::before { left: 60px; }
 .row.plain .row-title, .row.plain .row-detail { white-space: normal; }
 .row.plain > .icon { color: var(--ink-soft); }
+.switch { appearance: none; flex: none; position: relative; width: 52px; height: 32px; margin: 0; border-radius: 16px; background: color-mix(in oklab, var(--ink) 40%, var(--surface)); cursor: pointer; transition: background-color .2s; }
+.switch::before { content: ""; position: absolute; inset: 3px auto 3px 3px; width: 26px; border-radius: 13px; background: var(--surface); transition: translate .2s var(--ease); }
+.switch:checked { background: var(--accent); }
+.switch:checked::before { background: var(--on-accent); translate: 20px; }
+label.row { cursor: pointer; }
 .row-value { max-width: 44vw; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .days { display: grid; gap: 18px; }
@@ -376,7 +381,7 @@ button.icon-button:active { background: color-mix(in oklab, currentColor 14%, tr
 
 .tabs { position: fixed; z-index: 5; inset: auto 0 max(14px, calc(var(--safe-bottom) - 8px)); display: flex; align-items: center; gap: 10px; max-width: var(--measure); margin-inline: auto; padding-inline: 16px; pointer-events: none; }
 .tabs > * { pointer-events: auto; }
-.tabs-pill { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); padding: 5px; border-radius: 24px; background: light-dark(#fbfbfce6, color-mix(in oklab, var(--stage) 30%, #26272ce6)); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 6px 22px #00000024, 0 0 0 .5px light-dark(#0000001a, #ffffff1a); }
+.tabs-pill { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 5px; border-radius: 24px; background: light-dark(#fbfbfce6, color-mix(in oklab, var(--stage) 30%, #26272ce6)); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 6px 22px #00000024, 0 0 0 .5px light-dark(#0000001a, #ffffff1a); }
 .tabs a { display: grid; justify-items: center; gap: 2px; padding: 7px 2px 6px; border-radius: 19px; color: var(--ink-soft); font-size: .6875rem; font-weight: 620; }
 .tabs a[aria-current] { color: var(--accent); background: color-mix(in oklab, var(--accent) 12%, transparent); }
 .tabs a[aria-current] .icon { stroke-width: 2.2; }
@@ -507,6 +512,11 @@ input[type="search"] { appearance: none; }
 .cloud-card > p { color: var(--ink-soft); text-wrap: pretty; }
 .cloud-card .field { background: var(--well); }
 .cloud-state { display: flex; align-items: center; gap: 12px; }
+.code { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; min-height: 72px; padding: 10px; border-radius: 20px; background: var(--surface); font-family: ui-monospace, Consolas, monospace; font-size: 1.75rem; font-weight: 650; letter-spacing: .06em; user-select: all; -webkit-user-select: all; }
+.sheet-actions > .code + .sheet-text { margin: 4px 0 8px; }
+.sheet-actions > .sheet-text:first-child { margin: -12px 0 14px; } /* as close to the title as on other sheets */
+.code-field { font-family: ui-monospace, Consolas, monospace; letter-spacing: .06em; text-transform: uppercase; }
+.code-field::placeholder { font-family: system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
 .steps { counter-reset: step; display: grid; gap: 12px; }
 .steps li { counter-increment: step; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; align-items: start; text-align: left; }
 .steps li::before { content: counter(step); display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: .875rem; font-weight: 700; }
@@ -533,7 +543,9 @@ input[type="search"] { appearance: none; }
 .welcome .field::placeholder { color: var(--on-stage-soft); }
 .welcome .steps li::before { background: var(--bright); color: var(--block-ink); }
 .welcome .steps { color: #FFFFFF; font-size: 1rem; }
-.welcome .hint { padding: 0; color: var(--on-stage-soft); }
+.welcome .hint { padding: 0; color: var(--on-stage-soft); font-size: .9375rem; }
+.welcome .code { background: color-mix(in oklab, #FFFFFF 15%, transparent); color: #FFFFFF; }
+.welcome .button:disabled { background: color-mix(in oklab, #FFFFFF 15%, transparent); color: #FFFFFF; }
 
 .demo { margin-top: var(--top); padding: 7px 16px; background: #14151C; color: #FFFFFF; font-size: .875rem; font-weight: 570; text-align: center; }
 .demo a { font-weight: 720; text-decoration: underline; text-underline-offset: 3px; }

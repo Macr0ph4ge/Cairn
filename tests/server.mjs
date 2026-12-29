@@ -31,7 +31,7 @@ export function d1(path = ':memory:') {
     }
     const run = () => {
       const ready = db.prepare(sql);
-      const reads = /^\s*SELECT/i.test(sql);
+      const reads = /^\s*(SELECT|PRAGMA)/i.test(sql);
       const results = reads ? ready.all(...values).map((row) => ({ ...row })) : [];
       const changes = reads ? 0 : Number(ready.run(...values).changes);
       return { success: true, results, meta: { changes } };

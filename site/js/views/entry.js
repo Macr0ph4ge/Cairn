@@ -9,12 +9,12 @@ import { money } from '../money.js';
 import { EVERY, following } from '../repeats.js';
 import {
   account, budget, budgetStatus, categoriesOf, category, commit, del, device, deviceChange, entries, entriesIn, newId,
-  openAccounts, postDue, put, settings, spentIn,
+  openAccounts, postDue, put, settings, spentIn, usesAccounts,
 } from '../store.js';
 import { openAccount } from './accounts.js';
 import { openCategory, pickCategory } from './categories.js';
 
-const TYPES = { expense: 'Spent', income: 'Received', transfer: 'Moved' };
+const TYPES = { expense: 'Spent', income: 'Received' };
 const COLUMNS = 5; // across the grid of categories, as in app.css
 
 /** entry: change an entry. rule: change a repeat. Neither: add something new. */
@@ -161,7 +161,8 @@ export function openEntry({ entry, rule, type = 'expense', accountId, categoryId
         }, !rule && h('option', { value: '' }, 'Doesn’t repeat'),
         Object.entries(EVERY).map(([key, name]) => h('option', { value: key }, name)));
         chips.replaceChildren(
-          ...(isMove ? [] : [chip('wallet', account(draft.accountId)?.name ?? 'Account', accountPicker('Account', 'accountId'))]),
+          // With accounts turned off, everything still goes in one, in case they're turned on again.
+          ...(isMove || !usesAccounts() ? [] : [chip('wallet', account(draft.accountId)?.name ?? 'Account', accountPicker('Account', 'accountId'))]),
           chip('calendar', rule ? `Next ${dayInText(draft.date)}` : dayLabel(draft.date), date),
           chip('repeat', draft.every ? EVERY[draft.every] : 'Repeat', every));
         sync();
@@ -218,7 +219,7 @@ export function openEntry({ entry, rule, type = 'expense', accountId, categoryId
       const top = h('div', { class: 'entry-stage stage' },
         h('div', { class: 'entry-bar' },
           iconButton('close', 'Close without saving', () => close()),
-          segmented('Kind of entry', TYPES, draft.type, (next) => { draft.type = next; fill(); }),
+          segmented('Kind of entry', { ...TYPES, ...(usesAccounts() && { transfer: 'Moved' }) }, draft.type, (next) => { draft.type = next; fill(); }),
           source
             ? iconButton('trash', rule ? 'Stop repeating' : 'Delete entry', remove)
             : h('span', { class: 'icon-button' })),

@@ -61,8 +61,9 @@ export async function startChrome() {
     input.write(`${JSON.stringify({ id: count, method, params, sessionId })}\0`);
   });
 
-  /** Opens an address on a phone of its own. They're all set up alike, whichever computer this is. */
-  async function phone(address, { width = 440, height = 894 } = {}) {
+  /** Opens an address on a phone of its own. They're all set up alike, whichever computer this is.
+      `agent` is what the phone says it is. */
+  async function phone(address, { width = 440, height = 894, agent } = {}) {
     const { browserContextId } = await send('Target.createBrowserContext');
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId, newWindow: true });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
@@ -108,6 +109,7 @@ export async function startChrome() {
       call('Emulation.setTouchEmulationEnabled', { enabled: true }),
       call('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Kuala_Lumpur' }), // the app picks a currency from this
       call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }),
+      agent && call('Emulation.setUserAgentOverride', { userAgent: agent, platform: 'iPhone' }),
     ]);
     await go(address);
     return { run, until, go, call, errors };
@@ -115,7 +117,7 @@ export async function startChrome() {
 
   async function close() {
     send('Browser.close').catch(() => {});
-    await Promise.race([gone, new Promise((done) => setTimeout(done, 5000))]);
+    await Promise.race([gone, new Promise((done) => setTimeout(done, 5000).unref())]);
     chrome.kill();
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {}); // it's only in the temp folder
   }

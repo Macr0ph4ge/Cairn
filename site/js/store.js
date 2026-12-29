@@ -22,6 +22,7 @@ export async function openStore(name) {
   db = new Database(name, TABLES);
   await load();
   await modernise();
+  peers?.close();
   peers = new BroadcastChannel(name); // keeps a second tab up to date
   peers.onmessage = () => load().then(announce);
 }
@@ -54,8 +55,9 @@ export const del = (table, id) => ({ table, remove: id });
     already been saved. */
 async function write(changes) {
   await db.write(changes);
-  for (const { table, row, remove } of changes) {
-    if (row) data[table].set(row.id, row);
+  for (const { table, row, remove, clear } of changes) {
+    if (clear) data[table].clear();
+    else if (row) data[table].set(row.id, row);
     else data[table].delete(remove);
   }
   revision++;
@@ -97,6 +99,11 @@ export const record = (table, id) => data[table].get(id);
 export const waiting = () => [...data.outbox.values()];
 /** Saves without queueing: for changes that came from the cloud, and for this phone's own. */
 export const writeQuietly = write;
+/** The changes that take someone's records off this phone and sign them out. How it looks stays. */
+export const clearOut = () => [
+  ...TABLES.map((table) => ({ table, clear: true })),
+  put('device', { ...starterDevice(), theme: device().theme, appearance: device().appearance }),
+];
 
 /* ---- Reading ------------------------------------------------------------------------- */
 
@@ -119,16 +126,22 @@ export const account = (id) => data.accounts.get(id);
 export const category = (id) => data.categories.get(id);
 export const budget = (id) => data.budgets.get(id);
 
+/** Accounts can be turned off in Settings, for anyone who only wants to record what they spend and
+    receive. They're still kept underneath, but they and any moves between them stay out of sight. */
+export const usesAccounts = () => settings()?.useAccounts !== false;
+const inSight = (row) => row.type !== 'transfer' || usesAccounts();
+
 export const accounts = derived(() => [...data.accounts.values()].sort(byOrder));
 export const openAccounts = derived(() => accounts().filter((a) => !a.archived));
 const sortedCategories = derived(() => [...data.categories.values()].sort(byOrder));
 export const categoriesOf = (type) => sortedCategories().filter((c) => c.type === type);
 export const budgets = derived(() => [...data.budgets.values()]);
-export const repeats = derived(() => [...data.repeats.values()].sort((a, b) => a.next.localeCompare(b.next)));
+export const repeats = derived(() =>
+  [...data.repeats.values()].filter(inSight).sort((a, b) => a.next.localeCompare(b.next)));
 
 /** All entries, newest first. */
 export const entries = derived(() =>
-  [...data.entries.values()].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt));
+  [...data.entries.values()].filter(inSight).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt));
 
 export const entriesIn = (period) => entries().filter((e) => contains(period, e.date));
 export const entriesFor = (accountId) =>
@@ -250,7 +263,7 @@ export async function postDue() {
     if (rule.next > day) continue;
     const due = collectDue(rule, day);
     changes.push(...due.entries.map((e) => put('entries', e)), put('repeats', due.repeat));
-    added += due.entries.length;
+    added += due.entries.filter(inSight).length;
   }
   if (changes.length) await commit(changes);
   return added;

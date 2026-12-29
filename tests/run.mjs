@@ -8,6 +8,7 @@ import { run as runFiles } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { startChrome } from './chrome.mjs';
 import { file, serve } from './server.mjs';
+import { sharing } from './sharing.mjs';
 
 const chrome = await startChrome();
 const cairn = await serve({ port: 0 });
@@ -100,6 +101,7 @@ const CHECKS = {
   'Screens on a Pro Max': () => screens({ width: 440, height: 894, text: 17 }),
   'Screens with the largest text': () => screens({ width: 440, height: 894, text: 23, mayShorten: true }),
   'Screens on a small iPhone': () => screens({ width: 375, height: 667, text: 17, mayShorten: true }),
+  'Sharing with someone': () => sharing(chrome),
   Contrast: contrast,
   'Updates and offline use': installed,
 };

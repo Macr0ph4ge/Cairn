@@ -6,22 +6,21 @@ import { today } from './dates.js';
 import { guessCurrency, sampleData } from './defaults.js';
 import { cloudState, keepInStep, whenCloudChanges } from './cloud.js';
 import { setCurrency, setMasked } from './money.js';
-import { isInstalled, isIOS } from './platform.js';
-import { addNewStarters, cloudLogin, device, onChange, openStore, postDue, replaceEverything, settings } from './store.js';
+import { isDemo, isInstalled, isIOS } from './platform.js';
+import { addNewStarters, cloudLogin, device, onChange, openStore, postDue, replaceEverything, settings, usesAccounts } from './store.js';
 import { onRefresh, refresh, route, startRouter } from './ui.js';
 import { accountsView, accountView } from './views/accounts.js';
 import { budgetsView } from './views/budgets.js';
 import { categoriesView } from './views/categories.js';
-import { cloudView } from './views/cloud.js';
+import { cloudView, joinView } from './views/cloud.js';
 import { openEntry } from './views/entry.js';
 import { homeView } from './views/home.js';
 import { importView } from './views/import.js';
 import { categoryView, insightsView } from './views/insights.js';
+import { peopleView } from './views/people.js';
 import { searchView } from './views/search.js';
 import { repeatsView, settingsView } from './views/settings.js';
 import { installView, setupView } from './views/welcome.js';
-
-const isDemo = new URLSearchParams(location.search).has('demo');
 
 const SCREENS = {
   '': { title: 'Home', view: homeView, tab: '' },
@@ -35,6 +34,8 @@ const SCREENS = {
   categories: { title: 'Categories', view: categoriesView, tab: '' },
   repeats: { title: 'Repeats', view: repeatsView, tab: '' },
   cloud: { title: 'Cloud storage', view: cloudView, tab: '' },
+  people: { title: 'People', view: peopleView, tab: '' },
+  join: { title: 'Invitation', view: joinView, tab: '' },
   import: { title: 'Bring in old records', view: importView, tab: '' },
 };
 
@@ -76,20 +77,21 @@ function matchTop() {
 function render() {
   const config = settings();
   applyTheme();
+  const [name, ...args] = route();
   if (!config) {
+    const code = name === 'join' ? args[0] : undefined; // from an invitation's link
     tabBar.remove();
     bar.replaceChildren();
     root.replaceChildren(isIOS && !isInstalled && !browserIsFine
-      ? installView(() => { browserIsFine = true; render(); })
-      : setupView());
+      ? installView(() => { browserIsFine = true; render(); }, code)
+      : setupView(code));
     matchTop();
     return;
   }
   setCurrency(config.currency);
   setMasked(device().masked);
 
-  const [name, ...args] = route();
-  const known = Object.hasOwn(SCREENS, name);
+  const known = Object.hasOwn(SCREENS, name) && (usesAccounts() || SCREENS[name].tab !== 'accounts');
   const screen = SCREENS[known ? name : ''];
   const focused = document.activeElement?.dataset?.key;
   const [title, ...rest] = [screen.view(...args)].flat(Infinity).filter(Boolean);
@@ -102,6 +104,7 @@ function render() {
   if (!tabBar.isConnected) document.body.append(tabBar);
   matchTop();
   for (const link of tabBar.querySelectorAll('a')) {
+    link.hidden = link.dataset.tab === 'accounts' && !usesAccounts();
     if (link.dataset.tab === screen.tab) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }

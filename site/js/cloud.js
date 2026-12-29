@@ -1,10 +1,10 @@
-// Keeps this phone and your Cloudflare database in step.
+// Signs people in, and keeps this phone in step with their records in the Cloudflare database.
 //
 // The phone always works from its own copy, so the app is quick and works offline. Changes
 // wait in a queue and go up when there's a connection, and anything new from your other
 // devices comes down in the same trip.
 
-import { addNewStarters, cloudLogin, del, put, record, RECORDS, snapshot, waiting, whenQueued, writeQuietly } from './store.js';
+import { addNewStarters, clearOut, cloudLogin, del, put, record, RECORDS, snapshot, waiting, whenQueued, writeQuietly } from './store.js';
 
 const BATCH = 400;
 const ROUNDS = 600_000; // how slow to make each password guess for an attacker
@@ -15,9 +15,10 @@ let problem = null; // 'offline', 'password', 'database', 'missing' or 'server'
 let changed = () => {};
 export const whenCloudChanges = (fn) => { changed = fn; };
 
-/** `problem` leaves out being offline, which sorts itself out. */
+/** `problem` leaves out being offline, which sorts itself out. `me` is who's signed in. */
 export const cloudState = () => ({
   on: Boolean(cloudLogin()),
+  me: cloudLogin()?.me ?? null,
   busy,
   offline: problem === 'offline',
   problem: problem === 'offline' ? null : problem,
@@ -53,77 +54,125 @@ async function call(name, { key, body } = {}) {
   return reply;
 }
 
-/* ---- Turning it on ------------------------------------------------------------------- */
+/* ---- Signing in ---------------------------------------------------------------------- */
 
 const toHex = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 const fromHex = (text) => Uint8Array.from(text.match(/../g), (pair) => parseInt(pair, 16));
 
-/** Turns a password into the key that opens the database. Slow on purpose. */
+/** Turns a password into the key that opens someone's records. Slow on purpose. */
 async function keyFrom(password, salt) {
   const material = await crypto.subtle.importKey('raw', encoder.encode(password.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: fromHex(salt), iterations: ROUNDS }, material, 256);
   return toHex(new Uint8Array(bits));
 }
 
-/** 'new' (needs a password), 'existing', 'database' (none connected), 'missing' or 'offline'. */
+async function newKey(password) {
+  const salt = toHex(crypto.getRandomValues(new Uint8Array(16)));
+  return { salt, key: await keyFrom(password, salt) };
+}
+
+/** `found` is 'new' (nobody has set a password yet), 'existing', 'database' (none connected),
+    'missing' or 'offline'. `name` is one to suggest for signing in, if there is one. */
 export async function checkCloud() {
   try {
-    const { database, claimed } = await call('status');
-    return !database ? 'database' : claimed ? 'existing' : 'new';
+    const { database, claimed, name } = await call('status');
+    return { found: !database ? 'database' : claimed ? 'existing' : 'new', name };
   } catch (error) {
-    return error.code ?? 'server';
+    return { found: error.code ?? 'server' };
   }
 }
 
-/** First device: sets the password, then sends everything up. */
-export async function startCloud(password) {
-  const salt = toHex(crypto.getRandomValues(new Uint8Array(16)));
-  const key = await keyFrom(password, salt);
-  await call('claim', { key, body: { salt } });
-  await join(key);
+// These three check who someone is and fetch everything they have in the database. Nothing on
+// this phone changes until that is handed to moveIn.
+
+/** The first person of all, who becomes the owner. */
+export async function setUp(name, password) {
+  const { salt, key } = await newKey(password);
+  await call('claim', { key, body: { name, salt } });
+  return fetchAll(key);
 }
 
-/** Any other device, or this one again. */
-export async function joinCloud(password) {
-  const { salt } = await call('status');
-  if (!salt) throw new CloudError('database');
-  await join(await keyFrom(password, salt));
+export async function signIn(name, password) {
+  const { salt } = await call('salt', { body: { name } });
+  return fetchAll(await keyFrom(password, salt));
 }
 
-/** Brings the two copies together without losing anything from either. */
-async function join(key) {
-  const down = [];
+/** Someone who was given a code. openInvitation says who it's for. */
+export const openInvitation = (code) => call('invitation', { body: { code } });
+export async function acceptInvitation(code, password) {
+  const { salt, key } = await newKey(password);
+  await call('join', { key, body: { code, salt } });
+  return fetchAll(key);
+}
+
+async function fetchAll(key) {
+  const records = [];
   let reply = { cursor: 0, more: true };
   while (reply.more) {
     reply = await call('sync', { key, body: { since: reply.cursor, changes: [] } });
-    down.push(...reply.records);
+    records.push(...reply.records);
   }
+  return { key, me: reply.me, cursor: reply.cursor, records };
+}
+
+let visit = 0; // goes up each time someone signs in or out
+
+/** Signs someone in on this phone. What's here already is brought together with their records
+    without losing anything from either, or taken off the phone if `keep` is false. */
+export async function moveIn({ key, me, cursor, records }, { keep = true } = {}) {
+  visit += 1;
   const at = Date.now();
+  const login = put('device', { id: 'cloud', key, me, cursor, syncedAt: at });
+  if (!keep) {
+    await writeQuietly([...clearOut(), ...records.filter((r) => r.body).map((r) => put(r.kind, r.body)), login]);
+    return sync();
+  }
+
+  const same = cloudLogin()?.me?.id === me.id; // the same person, back with a new password perhaps
   const queue = (table, id) => put('outbox', { id: `${table}/${id}`, table, record: id, at });
-  const changes = [];
+  const changes = same ? [] : waiting().map((item) => del('outbox', item.id));
   const known = new Set();
-  for (const r of down) {
+  for (const r of records) {
     known.add(`${r.kind}/${r.id}`);
-    const mine = record(r.kind, r.id);
+    if (same && record('outbox', `${r.kind}/${r.id}`)?.at > r.changed) continue; // ours is about to go up
     // The cloud's copy wins unless this phone's entry was edited more recently.
-    if (mine?.updatedAt > (r.body?.updatedAt ?? r.changed)) changes.push(queue(r.kind, r.id));
+    if (record(r.kind, r.id)?.updatedAt > (r.body?.updatedAt ?? r.changed)) changes.push(queue(r.kind, r.id));
     else changes.push(r.body ? put(r.kind, r.body) : del(r.kind, r.id));
   }
   const mine = snapshot();
   for (const table of RECORDS) {
     for (const row of mine[table]) if (!known.has(`${table}/${row.id}`)) changes.push(queue(table, row.id));
   }
-  changes.push(put('device', { id: 'cloud', key, cursor: reply.cursor, syncedAt: at }));
-  await writeQuietly(changes);
-  await sync();
+  await writeQuietly([...changes, login]);
+  return sync();
 }
 
-/** Stops syncing. Both copies stay as they are. */
-export async function leaveCloud() {
+/** Signs out. The records stay in the database, and `clear` takes this phone's copy away, so
+    whoever uses it next starts with nothing. */
+export async function signOut({ clear = false } = {}) {
+  visit += 1;
   problem = null;
-  await writeQuietly([del('device', 'cloud'), ...waiting().map((item) => del('outbox', item.id))]);
+  await writeQuietly(clear ? clearOut() : [del('device', 'cloud'), ...waiting().map((item) => del('outbox', item.id))]);
   changed();
 }
+
+/* ---- Names, passwords and people ------------------------------------------------------- */
+
+const ask = (name, body = {}) => call(name, { key: cloudLogin().key, body });
+
+/** Without a password, only the name changes. */
+export async function changeSignIn(name, password) {
+  const fresh = password && await newKey(password);
+  const { me } = await ask('me', { name, ...fresh });
+  await writeQuietly([put('device', { ...cloudLogin(), me, ...(fresh && { key: fresh.key }) })]);
+  sync();
+}
+
+export const listPeople = async () => (await ask('people')).people;
+/** who: { name } for someone new, or { id } for a new code. */
+export const invite = (who) => ask('invite', who);
+/** Takes someone and all their records out of the database. */
+export const removePerson = (id) => ask('remove', { id });
 
 /* ---- Staying in step ------------------------------------------------------------------- */
 
@@ -148,6 +197,7 @@ export function sync() {
 }
 
 async function trip() {
+  const started = visit;
   clearTimeout(timer);
   busy = true;
   changed();
@@ -157,6 +207,9 @@ async function trip() {
       const { key, cursor } = cloudLogin();
       const sending = waiting().slice(0, BATCH);
       const reply = await call('sync', { key, body: { since: cursor, changes: sending.map(asChange) } });
+      // Someone may have signed out while that was on its way, here or in another tab. If so, what
+      // came isn't for whoever has the phone now.
+      if (visit !== started || !cloudLogin() || (cloudLogin().me && cloudLogin().me.id !== reply.me?.id)) return;
       await take(reply, sending);
       more = reply.more || waiting().length > 0;
     }
@@ -164,6 +217,7 @@ async function trip() {
     await addNewStarters();
   } catch (error) {
     if (!(error instanceof CloudError)) console.error(error);
+    if (visit !== started) return;
     problem = error.code ?? 'server';
     if (problem === 'server') timer = setTimeout(sync, 30_000);
   } finally {
@@ -174,7 +228,7 @@ async function trip() {
 
 const asChange = ({ table, record: id, at }) => ({ kind: table, id, changed: at, body: record(table, id) ?? null });
 
-async function take({ records, cursor }, sent) {
+async function take({ records, cursor, me }, sent) {
   const delivered = new Set(sent.filter((item) => record('outbox', item.id)?.at === item.at).map((item) => item.id));
   const changes = [...delivered].map((id) => del('outbox', id));
   for (const r of records) {
@@ -183,7 +237,7 @@ async function take({ records, cursor }, sent) {
     if (JSON.stringify(record(r.kind, r.id) ?? null) === JSON.stringify(r.body)) continue;
     changes.push(r.body ? put(r.kind, r.body) : del(r.kind, r.id));
   }
-  if (cloudLogin()) changes.push(put('device', { ...cloudLogin(), cursor, syncedAt: Date.now() }));
+  if (cloudLogin()) changes.push(put('device', { ...cloudLogin(), me, cursor, syncedAt: Date.now() }));
   await writeQuietly(changes);
 }
 
@@ -204,7 +258,7 @@ export function keepInStep() {
 
 /** Words for each problem, for the Cloud storage page. */
 export const PROBLEMS = {
-  password: 'The password for your database has changed. Sign in again.',
+  password: 'Your name and password don’t work any more. If you changed them on another device, sign in again here.',
   database: 'No database is connected to this address any more.',
   missing: 'This address has no server side, so nothing can be saved to the cloud.',
   server: 'Cloudflare couldn’t save just now. Cairn will keep trying.',

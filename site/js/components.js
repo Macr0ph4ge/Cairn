@@ -6,7 +6,7 @@ import { ACCOUNT_KINDS } from './defaults.js';
 import { dayLabel } from './dates.js';
 import { money, moneyParts } from './money.js';
 import { isIOS } from './platform.js';
-import { account, category, effectOn, spentIn } from './store.js';
+import { account, category, effectOn, spentIn, usesAccounts } from './store.js';
 import { openEntry } from './views/entry.js';
 import { goBack } from './ui.js';
 
@@ -87,6 +87,26 @@ export const innerBar = (title, { fallback, action } = {}) =>
     h('h1', { class: 'bar-title' }, title),
     action ?? h('span', { class: 'icon-button' }));
 
+/* ---- Rows of settings -------------------------------------------------------------- */
+
+const rowText = (label, detail, danger) => h('span', { class: 'row-text' },
+  h('span', { class: danger ? 'row-title danger-text' : 'row-title' }, label), detail && h('span', { class: 'row-detail' }, detail));
+
+export const linkRow = (picture, hue, label, value, href) => h('a', { class: 'row plain pictured', href },
+  block(picture, hue, 'small'), h('span', { class: 'row-title' }, label), h('span', { class: 'row-value' }, value), icon('right', 18));
+
+export const actionRow = (label, detail, onclick, danger) =>
+  h('button', { class: 'row plain', onclick }, rowText(label, detail, danger));
+
+/** A setting that's either on or off. */
+export function switchRow(label, detail, on, onchange) {
+  const control = h('input', {
+    type: 'checkbox', role: 'switch', class: 'switch', 'aria-label': label, checked: on, 'data-key': `switch:${label}`,
+    onchange: () => onchange(control.checked),
+  });
+  return h('label', { class: 'row plain' }, rowText(label, detail), control);
+}
+
 /** Lets a tap on something else open the phone's own date, month or list picker. On a
     computer, date fields only open from their small calendar button, so ask for it. */
 export function nativePicker(tag, props, ...children) {
@@ -131,14 +151,15 @@ function entryRow(e, { accountId }) {
   const isMove = e.type === 'transfer';
   const c = category(e.categoryId);
   const from = account(e.accountId)?.name ?? 'Unknown';
-  const place = isMove ? `${from} to ${account(e.toAccountId)?.name ?? 'Unknown'}` : from;
+  const place = isMove ? `${from} to ${account(e.toAccountId)?.name ?? 'Unknown'}` : usesAccounts() && from;
   const change = accountId ? effectOn(accountId, e) : e.type === 'expense' ? -e.units : e.units;
   const plain = isMove && !accountId;
+  const detail = [!isMove && e.note && c?.name, place].filter(Boolean).join(' · ');
   return h('button', { class: 'row', onclick: () => openEntry({ entry: e }) },
     isMove ? block('swap', 'slate') : categoryBlock(c),
     h('span', { class: 'row-text' },
       h('span', { class: 'row-title' }, e.note || (isMove ? 'Moved money' : c?.name ?? 'Other')),
-      h('span', { class: 'row-detail' }, [!isMove && e.note && c?.name, place].filter(Boolean).join(' · '))),
+      detail && h('span', { class: 'row-detail' }, detail)),
     h('span', { class: 'row-amount', 'data-tone': plain ? 'soft' : change > 0 ? 'good' : null },
       money(change, { symbol: false, sign: plain ? 'none' : 'both' })));
 }

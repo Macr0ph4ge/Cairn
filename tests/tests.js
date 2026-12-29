@@ -4,6 +4,7 @@
 import { csvCell, makeBackup, readBackup, toCsv } from '/js/backup.js';
 import { evaluate, press } from '/js/calc.js';
 import { niceTicks } from '/js/charts.js';
+import { cloudState, moveIn, signOut, sync } from '/js/cloud.js';
 import {
   addDays, addMonths, contains, daysBetween, monthKeyOf, monthPeriod, periodOf, shiftPeriod, today, weekPeriod, yearPeriod,
 } from '/js/dates.js';
@@ -246,6 +247,140 @@ test('budgets: states', () => {
   same(store.budgetStatus(1000, 1001, past).state, 'over');
   same(store.budgetStatus(1000, 1000, past).state, 'ok', 'exactly on budget is fine');
   same(store.budgetStatus(1000, 400, past).left, 600);
+});
+
+/* ---- With accounts turned off ---------------------------------------------------------------------- */
+
+const withMoves = () => basics({
+  entries: [
+    entry('shop', {}), entry('pay', { type: 'income', units: 50000, categoryId: 'salary', createdAt: 2 }),
+    entry('move', { type: 'transfer', units: 20000, categoryId: undefined, toAccountId: 'cash' }),
+  ],
+  repeats: ['expense', 'transfer'].map((type) => ({
+    id: type, type, units: 1000, accountId: 'bank', note: '', every: 'month', anchor: 1, next: '2026-12-01', ...(type === 'transfer' ? { toAccountId: 'cash' } : { categoryId: 'rent' }),
+  })),
+});
+
+test('accounts off: moves go out of sight, totals stay the same, and it can all be undone', async () => {
+  await store.replaceEverything(withMoves());
+  const month = monthPeriod('2026-12');
+  const sums = store.totals(store.entriesIn(month));
+  await store.saveSettings({ useAccounts: false });
+  same([store.entries().map((e) => e.id).sort(), store.repeats().map((r) => r.id)], [['pay', 'shop'], ['expense']]);
+  same(store.totals(store.entriesIn(month)), sums);
+  same([store.snapshot().entries.length, store.snapshot().repeats.length], [3, 2], 'still kept');
+  await store.saveSettings({ useAccounts: true });
+  same([store.entries().length, store.repeats().length, store.balance('cash', '2026-12-31')], [3, 2, 20000]);
+});
+test('accounts off: repeating moves carry on quietly', async () => {
+  await store.replaceEverything(withMoves());
+  await store.saveSettings({ useAccounts: false });
+  const due = store.snapshot().repeats.reduce((n, rule) => n + collectDue(rule, today()).entries.length, 0);
+  same(await store.postDue(), due / 2, 'only what can be seen is announced');
+  same(store.snapshot().entries.length, 3 + due);
+});
+test('accounts off: spreadsheets leave them out, and backups remember', async () => {
+  await store.replaceEverything(withMoves());
+  await store.saveSettings({ useAccounts: false });
+  same(toCsv(), '\uFEFFDate,Type,Amount,Currency,Category,Note\r\n2026-12-10,Spent,-10.00,MYR,Groceries,\r\n2026-12-10,Received,50.00,MYR,Salary,\r\n');
+  const { data } = readBackup(makeBackup());
+  same([data.settings[0].useAccounts, data.entries.length], [false, 3]);
+  same('useAccounts' in readBackup(JSON.stringify({ app: 'cairn', format: 1, ...basics({ entries: [] }) })).data.settings[0], false);
+});
+
+/* ---- Signing in and out ------------------------------------------------------------------------------ */
+
+const SAM = { id: 1, name: 'Sam', owner: true };
+const MEI = { id: 2, name: 'Mei', owner: false };
+const saved = (kind, body, changed = 5) => ({ kind, id: body.id, changed, body });
+const theirs = (person, records = []) => ({ key: person.name, me: person, cursor: 0, records });
+
+/** Stands in for the server while `run` runs. `answer` gets what was sent, and can take its time. */
+async function withServer(answer, run) {
+  const real = window.fetch;
+  window.fetch = async (url, { body, headers }) => {
+    const sent = JSON.parse(body);
+    const reply = { records: [], cursor: sent.since, more: false, me: SAM, ...(await answer(sent, headers.Authorization.slice(7))) };
+    return new Response(JSON.stringify(reply), { status: reply.error ? 401 : 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try { await run(); } finally {
+    await signOut();
+    window.fetch = real;
+  }
+}
+const here = () => store.snapshot().entries.map((e) => e.id).sort();
+
+test('signing out: an answer that comes too late is thrown away', async () => {
+  let release;
+  let asked;
+  let hold = false;
+  await store.replaceEverything(basics({ entries: [entry('sams', {})] }));
+  await withServer(async () => {
+    if (!hold) return {};
+    asked();
+    await new Promise((done) => { release = done; });
+    return { records: [saved('entries', entry('late', {}))] };
+  }, async () => {
+    await moveIn(theirs(SAM));
+    hold = true;
+    const waitingForIt = new Promise((done) => { asked = done; });
+    const trip = sync();
+    await waitingForIt;
+    await signOut({ clear: true });
+    release();
+    await trip;
+    same([here(), store.settings(), cloudState().on, cloudState().problem], [[], undefined, false, null]);
+    await store.openStore('cairn-tests');
+    same([here(), store.waiting().length], [[], 0], 'nor is anything left in the phone’s storage');
+  });
+});
+test('syncing: an answer meant for someone else is thrown away', async () => {
+  await store.replaceEverything(basics({ entries: [entry('sams', {})] }));
+  await withServer(() => ({ me: MEI, records: [saved('entries', entry('meis', {}))] }), async () => {
+    await moveIn(theirs(SAM));
+    same([here(), cloudState().me], [['sams'], SAM]);
+  });
+});
+test('signing in: someone else’s records can be left out completely', async () => {
+  await store.replaceEverything(basics({ entries: [entry('sams', {})], budgets: [{ id: 'total', units: 5 }] }));
+  await store.saveDevice({ theme: 'garnet', masked: true, lastAccountId: 'cash', backedUpAt: 7 });
+  const sent = [];
+  await withServer(({ changes }) => { sent.push(...changes); return { me: MEI }; }, async () => {
+    await moveIn(theirs(MEI, [saved('settings', starterSettings('SGD')), saved('entries', entry('meis', {})), { kind: 'entries', id: 'gone', changed: 5, body: null }]), { keep: false });
+    same([here(), store.settings().currency, store.budgets(), store.accounts()], [['meis'], 'SGD', [], []]);
+    same([store.device().theme, store.device().masked, store.device().lastAccountId, store.device().backedUpAt], ['garnet', false, 'bank', null], 'only the look stays');
+    same([sent.filter((c) => c.id === 'sams'), cloudState().me], [[], MEI]);
+  });
+});
+test('signing in: records already here can be added, without the last person’s unsent changes', async () => {
+  await store.replaceEverything(basics({ entries: [entry('mine', {}), entry('both', { note: 'here', updatedAt: 9 })] }));
+  let sent = [];
+  await withServer((what, key) => { sent.push(...what.changes); return key === 'Sam' ? { error: 'password' } : { me: MEI }; }, async () => {
+    await moveIn(theirs(SAM));
+    await store.removeCategory('pets', 'other'); // Sam's phone never got to send this
+    sent = [];
+    await moveIn(theirs(MEI, [saved('categories', { ...store.category('coffee'), name: 'Tea' }), saved('entries', entry('both', { note: 'there', updatedAt: 3 }))]));
+    same([here(), store.category('coffee').name, store.entries().find((e) => e.id === 'both').note], [['both', 'mine'], 'Tea', 'here'], 'the later edit wins');
+    same(sent.filter((c) => c.kind === 'entries').map((c) => c.id).sort(), ['both', 'mine']);
+    same(sent.filter((c) => c.body === null), [], 'nothing of theirs is deleted');
+  });
+});
+test('signing in again: what was deleted in the meantime stays deleted', async () => {
+  await store.replaceEverything(basics({ entries: [entry('a', {}), entry('b', {})] }));
+  let refuse = false;
+  const sent = [];
+  await withServer(({ changes }) => { if (refuse) return { error: 'password' }; sent.push(...changes); return {}; }, async () => {
+    await moveIn(theirs(SAM));
+    refuse = true;
+    await store.commit([store.del('entries', 'a')]);
+    await sync();
+    same([cloudState().problem, cloudState().waiting], ['password', 1]);
+    refuse = false;
+    sent.length = 0;
+    await moveIn(theirs(SAM, [saved('entries', entry('a', {})), saved('entries', entry('b', {}))]));
+    same([here(), cloudState().problem], [['b'], null]);
+    same(sent.filter((c) => c.kind === 'entries').map((c) => [c.id, c.body]), [['a', null]]);
+  });
 });
 
 /* ---- Backups ----------------------------------------------------------------------------------- */

@@ -5,7 +5,7 @@ import { ACCOUNT_KINDS, FALLBACK, modernCategory, starterCategories, starterSett
 import { CATEGORY_ICONS } from './icons.js';
 import { decimals, toNumber } from './money.js';
 import { EVERY } from './repeats.js';
-import { account, category, entries, settings, snapshot } from './store.js';
+import { account, category, entries, settings, snapshot, usesAccounts } from './store.js';
 import { isIOS } from './platform.js';
 
 const FORMAT = 1;
@@ -131,6 +131,7 @@ export function readBackup(contents) {
     weekStart: pick(old.weekStart, [0, 1, 6], 1),
     startedAt: Number.isFinite(old.startedAt) ? old.startedAt : savedAt,
     starterSet: Number.isInteger(old.starterSet) ? old.starterSet : 1,
+    ...(old.useAccounts === false && { useAccounts: false }),
   };
 
   return {
@@ -150,16 +151,17 @@ export function csvCell(value) {
 
 export function toCsv() {
   const { currency } = settings();
+  const accounts = usesAccounts();
   const lines = [...entries()].reverse().map((e) => [
     e.date,
     TYPE_NAMES[e.type],
     toNumber(e.type === 'expense' ? -e.units : e.units).toFixed(decimals()),
     currency,
     csvCell(category(e.categoryId)?.name ?? ''),
-    csvCell(account(e.accountId)?.name ?? ''),
-    csvCell(account(e.toAccountId)?.name ?? ''),
+    ...(accounts ? [csvCell(account(e.accountId)?.name ?? ''), csvCell(account(e.toAccountId)?.name ?? '')] : []),
     csvCell(e.note ?? ''),
   ].join(','));
+  const headings = `Date,Type,Amount,Currency,Category,${accounts ? 'Account,To account,' : ''}Note`;
   // The leading mark tells Excel the file is UTF-8.
-  return `\uFEFF${['Date,Type,Amount,Currency,Category,Account,To account,Note', ...lines].join('\r\n')}\r\n`;
+  return `\uFEFF${[headings, ...lines].join('\r\n')}\r\n`;
 }

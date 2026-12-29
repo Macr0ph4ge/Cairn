@@ -63,11 +63,13 @@ export class Database {
     return Object.fromEntries(requests.map(([table, request]) => [table, request.result]));
   }
 
-  /** Applies [{ table, row }] and [{ table, remove: id }] all together or not at all. */
+  /** Applies [{ table, row }], [{ table, remove: id }] and [{ table, clear: true }] in order, all
+      together or not at all. */
   async write(changes) {
     await this.#transact('readwrite', (tx) => {
-      for (const { table, row, remove } of changes) {
-        if (row) tx.objectStore(table).put(row);
+      for (const { table, row, remove, clear } of changes) {
+        if (clear) tx.objectStore(table).clear();
+        else if (row) tx.objectStore(table).put(row);
         else tx.objectStore(table).delete(remove);
       }
     });

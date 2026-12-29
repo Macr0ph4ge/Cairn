@@ -5,6 +5,7 @@
 // Open the app with ?demo first, so there is something on every screen.
 
 import { today } from '/js/dates.js';
+import { accounts, saveSettings } from '/js/store.js';
 
 const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
 
@@ -20,7 +21,8 @@ async function until(ready) {
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
 const describe = (el) => `${el.tagName.toLowerCase()}.${(el.getAttribute('class') ?? '').split(' ').join('.')} "${el.textContent.trim().slice(0, 28)}"`;
 
-function problems(where) {
+/** Whatever doesn't fit on the screen, or in the sheet that's open over it. */
+export function problems(where) {
   const found = [];
   const root = all('dialog[open]').at(-1) ?? document;
   if (document.documentElement.scrollWidth > innerWidth) found.push(`page is ${document.documentElement.scrollWidth}px wide`);
@@ -64,6 +66,47 @@ async function visit(path) {
   await until(() => document.getElementById('view').dataset.view === (name || 'home'));
 }
 
+const button = (text) => all('button').find((el) => el.textContent.startsWith(text));
+
+/** Turns accounts off and looks for any trace of them, then brings in records that have some. */
+async function withoutAccounts() {
+  const names = accounts().map((a) => a.name).filter((name) => name !== 'Savings'); // also what one note says
+  const found = [];
+  const check = (where) => {
+    found.push(...problems(where));
+    for (const name of names) if (document.body.innerText.includes(name)) found.push(`${where}: still mentions ${name}`);
+  };
+  await saveSettings({ useAccounts: false });
+  for (const path of ['', 'insights', 'budgets', `category/rent/${today().slice(0, 7)}`, 'repeats', 'settings', 'search', 'import']) {
+    await visit(path);
+    if (path === 'search') {
+      const box = document.querySelector('input[type="search"]');
+      box.value = 'a';
+      box.dispatchEvent(new Event('input'));
+    }
+    check(`${path || 'home'}, without accounts`);
+  }
+  if (document.querySelector('.tabs a[data-tab="accounts"]').checkVisibility()) found.push('the Accounts tab is still there');
+  location.hash = '#/accounts';
+  await until(() => document.getElementById('view').dataset.view === 'home');
+
+  await visit('import');
+  const paste = document.querySelector('textarea');
+  paste.value = `Date,Type,Category,Amount,Account,Note\n${today()},Expense,Pets,12.50,Ivory card,Vet\n${today()},Transfer,,200,Bank->Ivory card,Payment\n`;
+  paste.dispatchEvent(new Event('input'));
+  button('Check it').click();
+  await until(() => button('Bring in 1 entry'));
+  check('checking an import, without accounts');
+  if (!document.body.innerText.includes('1 entry moved money between accounts')) found.push('an import leaves moves out without saying so');
+  const before = accounts().length;
+  button('Bring in 1 entry').click();
+  await until(() => document.querySelector('.toast')?.textContent === '1 entry brought in');
+  if (accounts().length !== before) found.push('an import adds an account nobody can see');
+  if (document.querySelector('dialog')) found.push('an import asks to check accounts that are turned off');
+  await saveSettings({ useAccounts: true });
+  return found;
+}
+
 export async function audit(textSize) {
   if (textSize) document.documentElement.style.fontSize = `${textSize}px`;
   const found = [];
@@ -97,6 +140,8 @@ export async function audit(textSize) {
     dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     await until(() => !document.querySelector('dialog'));
   }
+
+  found.push(...await withoutAccounts());
 
   await visit('');
   document.documentElement.style.fontSize = '';

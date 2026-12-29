@@ -8,11 +8,12 @@ const pad = (n) => String(n).padStart(2, '0');
 const toUtc = (day) => Date.parse(`${day}T00:00:00Z`);
 const fromUtc = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-/** The day it is on this phone right now. */
-export function today() {
-  const now = new Date();
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+/** The day a moment falls on, going by this phone's clock. */
+export function dayOf(time) {
+  const at = new Date(time);
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
 }
+export const today = () => dayOf(Date.now());
 
 export const addDays = (day, n) => fromUtc(toUtc(day) + n * DAY_MS);
 export const daysBetween = (from, to) => Math.round((toUtc(to) - toUtc(from)) / DAY_MS);

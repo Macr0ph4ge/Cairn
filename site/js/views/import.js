@@ -11,14 +11,14 @@ import {
 } from '../importer.js';
 import { money } from '../money.js';
 import {
-  account, accounts, budget, categoriesOf, category, commit, del, device, entries, entriesFor, newId, openAccounts, put,
-  repeats, settings, snapshot,
+  account, accounts, budget, categoriesOf, category, commit, del, device, entries, newId, openAccounts, put, settings, snapshot, usesAccounts,
 } from '../store.js';
 import { FileProblem, readPasted, readTables } from '../table.js';
 import { go, refresh, thisMonth, ui } from '../ui.js';
 import { pickFile } from './settings.js';
 
 const NEW = 'new';
+const ACCOUNT_COLUMNS = ['account', 'toAccount'];
 const counted = (n) => `${n.toLocaleString()} ${n === 1 ? 'entry' : 'entries'}`;
 
 let draft = null; // the file or text being looked at, until it's saved or put back
@@ -29,7 +29,7 @@ export const importView = () => (draft ? review() : chooser());
 
 function chooser() {
   const past = new Map();
-  for (const e of entries()) if (e.importId) past.set(e.importId, [...(past.get(e.importId) ?? []), e]);
+  for (const e of snapshot().entries) if (e.importId) past.set(e.importId, [...(past.get(e.importId) ?? []), e]);
   return [
     stage(
       innerBar('Bring in old records', { fallback: 'settings' }),
@@ -97,7 +97,11 @@ function startReview(name, tables) {
 function review() {
   const { rows } = draft.tables[draft.sheet];
   const { layout } = draft;
-  const items = readRows(rows, layout);
+  const everything = readRows(rows, layout);
+  // With accounts turned off it all goes in one place, so money moved between two means nothing.
+  const items = usesAccounts() ? everything
+    : everything.filter((item) => item.type !== 'transfer').map((item) => ({ ...item, account: '' }));
+  const moves = everything.length - items.length;
   const good = items.filter((item) => !item.problem);
   const bad = items.filter((item) => item.problem);
   const names = namesIn(items);
@@ -158,7 +162,7 @@ function review() {
             options, categoryPick(n), (v) => { draft.categories.set(n.key, v); refresh(); });
         }))),
 
-      h('section', {},
+      usesAccounts() && h('section', {},
         heading('Accounts', names.accounts.length > 0 && h('span', {}, 'Tap to change')),
         h('div', { class: 'card' },
           names.accounts.map((n) => {
@@ -172,6 +176,8 @@ function review() {
 
       repeated > 0 && h('p', { class: 'hint' }, icon('check', 18), `${counted(repeated)} already in Cairn will be skipped.`),
       bad.length > 0 && h('p', { class: 'hint' }, icon('alert', 18), leftOut(bad)),
+      moves > 0 && h('p', { class: 'hint' }, icon('alert', 18),
+        `${counted(moves)} moved money between accounts and will be left out, because accounts are turned off in Settings.`),
       h('button', { class: 'button', disabled: !ready.length, onclick: () => save(items, names, looks, categoryPick, accountPick, home) },
         ready.length ? `Bring in ${counted(ready.length)}` : 'Nothing to bring in')),
   ];
@@ -214,7 +220,7 @@ function columnChoices(rows, layout, worked) {
   const options = [['', 'Not in this file'], ...Array.from({ length: wide }, (_, i) => [i, (layout.header >= 0 && titles[i]) || `Column ${i + 1}`])];
   return h('details', { class: 'as-table', open: !worked },
     h('summary', {}, worked ? 'Something’s not right? Check the columns' : 'Tell Cairn which column is which'),
-    h('div', { class: 'mapping' }, Object.entries(COLUMNS).map(([field, name]) =>
+    h('div', { class: 'mapping' }, Object.entries(COLUMNS).filter(([field]) => usesAccounts() || !ACCOUNT_COLUMNS.includes(field)).map(([field, name]) =>
       picker(name, options, layout.columns[field] ?? '', (v) => {
         layout.columns = { ...layout.columns, [field]: v === '' ? undefined : Number(v) };
         refresh();
@@ -259,6 +265,7 @@ async function save(items, names, looks, categoryPick, accountPick, home) {
   const latest = monthKeyOf(list.map((e) => e.date).sort().at(-1), settings().monthStart);
   ui.month = latest < thisMonth() ? latest : null;
   go('', { replace: true });
+  if (!usesAccounts()) return toast(`${counted(list.length)} brought in`);
   const check = await confirmSheet({
     title: `${counted(list.length)} brought in`,
     body: 'One last thing: your account balances now include all of these. Open each account and set what it holds today, and Cairn will work out the rest.',
@@ -279,10 +286,9 @@ async function removeImport(importId, list) {
   if (!sure) return;
   const gone = new Set(list.map((e) => e.id));
   const mine = snapshot();
-  const kept = [...entries().filter((e) => !gone.has(e.id)), ...repeats()];
+  const kept = [...mine.entries.filter((e) => !gone.has(e.id)), ...mine.repeats];
   const spareCategories = mine.categories.filter((c) => c.importId === importId && !budget(c.id) && !kept.some((e) => e.categoryId === c.id));
-  const spareAccounts = mine.accounts.filter((a) => a.importId === importId && entriesFor(a.id).every((e) => gone.has(e.id))
-    && !repeats().some((r) => r.accountId === a.id || r.toAccountId === a.id));
+  const spareAccounts = mine.accounts.filter((a) => a.importId === importId && !kept.some((e) => e.accountId === a.id || e.toAccountId === a.id));
   await attempt(() => commit([
     ...[...gone].map((id) => del('entries', id)),
     ...spareCategories.map((c) => del('categories', c.id)),

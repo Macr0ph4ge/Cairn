@@ -6,6 +6,9 @@ const isIPad = /iPad/.test(agent) || (navigator.platform === 'MacIntel' && navig
 export const DEVICE = /iPhone/.test(agent) ? 'iPhone' : isIPad ? 'iPad' : 'device';
 export const isIOS = DEVICE !== 'device';
 
+/** Looking around with made-up records, which are never saved to the cloud. */
+export const isDemo = new URLSearchParams(location.search).has('demo');
+
 /** True when opened from its Home Screen icon rather than in a browser tab. */
 export const isInstalled = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 

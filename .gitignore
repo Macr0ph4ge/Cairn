@@ -1,0 +1,5 @@
+# Left behind by editors and tools. None of it is part of Cairn.
+.vs/
+.vscode/
+.wrangler/
+node_modules/

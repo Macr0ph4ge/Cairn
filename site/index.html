@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cairn</title>
+<meta name="description" content="A private money tracker that keeps your records on your own phone.">
+<!-- Only this site's own files may load, and nothing can be sent anywhere else. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#25395C">
+<meta name="format-detection" content="telephone=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cairn">
+<!-- Don't add apple-mobile-web-app-status-bar-style here. Since iOS 26 its "black-translucent"
+     setting blurs the top of the app. Without it, iOS colours the clock's area to match #bar. -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<!-- The launch screen on iPhone 16, 17 and 18 Pro Max, all 440 × 956 points at 3x. -->
+<link rel="apple-touch-startup-image" href="icons/launch-light.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (prefers-color-scheme: light)">
+<link rel="apple-touch-startup-image" href="icons/launch-dark.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (prefers-color-scheme: dark)">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<!-- This has to be here from the start and stay the same element, or iOS loses track of its
+     colour and blurs the top of the app instead. -->
+<header id="bar" class="top-bar"></header>
+<div id="view"></div>
+<div id="announcer" class="unseen" role="status" aria-live="polite"></div>
+<noscript><p class="noscript">Cairn needs JavaScript to run.</p></noscript>
+</body>
+</html>

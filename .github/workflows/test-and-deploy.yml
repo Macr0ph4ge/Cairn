@@ -1,0 +1,105 @@
+# Tests every push, and puts Cairn online when the tests pass on the main branch.
+#
+# It needs three settings, added once on GitHub under Settings, Secrets and variables, Actions.
+# The README says where to find them.
+#   Secret    CLOUDFLARE_API_TOKEN    allowed to edit Cloudflare Pages, and nothing else
+#   Secret    CLOUDFLARE_ACCOUNT_ID
+#   Variable  CLOUDFLARE_PROJECT      the project's name in Workers & Pages
+
+name: Test and deploy
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch: # adds a "Run workflow" button on GitHub
+
+permissions:
+  contents: read
+
+# One run at a time on each branch, in order, so an older version can never replace a newer one.
+concurrency:
+  group: ${{ github.ref }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Run every check
+        run: node tests/run.mjs
+
+  deploy:
+    name: Deploy to Cloudflare
+    needs: test # nothing goes online unless every check passed
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_PROJECT: ${{ vars.CLOUDFLARE_PROJECT }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Find the project in Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_PROJECT; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name isn't set. Add it under Settings, Secrets and variables, Actions, then run this again."
+              missing=yes
+            fi
+          done
+          if [ -n "$missing" ]; then exit 1; fi
+
+          project=$(curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$CLOUDFLARE_PROJECT")
+          if [ "$(jq -r .success <<< "$project")" != true ]; then
+            echo "::error::Cloudflare wouldn't open the project $CLOUDFLARE_PROJECT: $(jq -r '.errors[0].message' <<< "$project")"
+            exit 1
+          fi
+          # Deploying to any other branch name would only make a preview.
+          echo "BRANCH=$(jq -r .result.production_branch <<< "$project")" >> "$GITHUB_ENV"
+          echo "ADDRESS=https://$(jq -r .result.subdomain <<< "$project")" >> "$GITHUB_ENV"
+          echo "DATABASE=$(jq -r '.result.deployment_configs.production.d1_databases.DB != null' <<< "$project")" >> "$GITHUB_ENV"
+
+      # Phones keep their copy of Cairn until its version changes. This adds a short code to the
+      # version, which changes only when something in the site folder does.
+      - name: Mark the version
+        run: |
+          version="$(sed -n "s/^const VERSION = '\(.*\)';$/\1/p" site/sw.js)+$(git rev-parse --short HEAD:site)"
+          sed -i "s/^const VERSION = '.*';$/const VERSION = '$version';/" site/sw.js
+          grep "^const VERSION = '$version';$" site/sw.js
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.177.0 pages deploy site --project-name="$CLOUDFLARE_PROJECT" --branch="$BRANCH" --commit-dirty=true
+
+      - name: Check that it's live
+        run: |
+          for attempt in {1..20}; do
+            live=$(curl -sSL "$ADDRESS/sw.js" || true)
+            database=$(curl -sSL "$ADDRESS/api/status" | jq -r .database || true)
+            if [[ "$live" == *"'$VERSION'"* && ("$DATABASE" != true || "$database" == true) ]]; then
+              echo "Cairn $VERSION is live at $ADDRESS" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 3
+          done
+          if [[ "$live" == *"'$VERSION'"* ]]; then
+            echo "::error::The new version is online, but it can't reach its database."
+          else
+            echo "::error::$ADDRESS still has another version. In Cloudflare, look at the project's Deployments."
+          fi
+          exit 1

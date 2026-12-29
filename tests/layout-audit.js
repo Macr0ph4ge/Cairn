@@ -1,0 +1,104 @@
+// Walks every screen and sheet of the open app and reports anything that spills out of
+// the page, gets cut off, or is too small to tap. tests/run.mjs does this at several sizes.
+// To run it by hand, use the app's own page:
+//   (await import('/tests/layout-audit.js')).audit()
+// Open the app with ?demo first, so there is something on every screen.
+
+import { today } from '/js/dates.js';
+
+const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+
+/** Waits for something to be true and for everything to stop moving, however slow the computer. */
+async function until(ready) {
+  for (const stop = performance.now() + 20_000; !ready() || document.getAnimations().length;) {
+    if (performance.now() > stop) throw new Error(`Waited 20 seconds for ${ready}`);
+    await frame();
+  }
+  await frame(); // a sheet fits its contents to the screen just after it opens
+}
+
+const all = (selector, root = document) => [...root.querySelectorAll(selector)];
+const describe = (el) => `${el.tagName.toLowerCase()}.${(el.getAttribute('class') ?? '').split(' ').join('.')} "${el.textContent.trim().slice(0, 28)}"`;
+
+function problems(where) {
+  const found = [];
+  const root = all('dialog[open]').at(-1) ?? document;
+  if (document.documentElement.scrollWidth > innerWidth) found.push(`page is ${document.documentElement.scrollWidth}px wide`);
+  for (const el of all('h1, h2, p, span, strong, button, dt, dd, a, td, th, text', root)) {
+    const box = el.getBoundingClientRect();
+    if (!box.width || el.closest('.unseen, .soon, .themes, [aria-hidden="true"]')) continue; // the first two scroll sideways on purpose
+    if (box.right > innerWidth + 1 || box.left < -1) found.push(`off screen: ${describe(el)} ${Math.round(box.left)}–${Math.round(box.right)}`);
+    const style = getComputedStyle(el);
+    const hides = style.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1;
+    if (hides) found.push(`${style.textOverflow === 'ellipsis' ? 'shortened' : 'cut off'}: ${describe(el)}`);
+    // Text wider than the button or chip that holds it.
+    if (el.matches('.button, .key, .choice') && el.scrollWidth > el.clientWidth + 1) found.push(`too tight: ${describe(el)}`);
+  }
+  for (const el of all('button, a, summary, .segmented label', root)) {
+    const box = el.getBoundingClientRect();
+    if (box.width && !el.matches('.link, .demo a, .brick') && (box.height < 36 || box.width < 36)) {
+      found.push(`small target ${Math.round(box.width)}×${Math.round(box.height)}: ${describe(el)}`);
+    }
+  }
+  return [...new Set(found)].map((problem) => `${where}: ${problem}`);
+}
+
+let bar;
+
+/** iOS carries the title bar's colour on behind the clock, but only if what it finds at the top
+    middle of the page is fixed, solid, nearly full width and over 10px tall. It also has to be
+    the same element each time. Otherwise it blurs the top of the app. */
+function clockArea(where) {
+  const found = document.elementFromPoint(innerWidth / 2, 4)?.closest('#bar');
+  const box = found?.getBoundingClientRect();
+  const style = found && getComputedStyle(found);
+  const fine = found && found === (bar ??= found) && style.position === 'fixed' && box.top === 0 && box.height > 10
+    && box.width >= innerWidth * 0.9 && style.backgroundColor.startsWith('rgb(')
+    && style.backgroundColor === getComputedStyle(document.documentElement).backgroundColor;
+  return fine ? [] : [`${where}: iOS would blur the top of this screen`];
+}
+
+async function visit(path) {
+  const [name] = path.split('/');
+  location.hash = `#/${path}`;
+  await until(() => document.getElementById('view').dataset.view === (name || 'home'));
+}
+
+export async function audit(textSize) {
+  if (textSize) document.documentElement.style.fontSize = `${textSize}px`;
+  const found = [];
+  let categoriesInView;
+
+  const screens = ['', 'insights', 'budgets', 'accounts', 'account/bank', `category/eating-out/${today().slice(0, 7)}`, 'settings', 'categories', 'repeats', 'search', 'cloud', 'import'];
+  for (const path of screens) {
+    await visit(path);
+    const name = path || 'home';
+    found.push(...problems(name), ...clockArea(name));
+    scrollTo(0, document.documentElement.scrollHeight);
+    found.push(...clockArea(`${name}, scrolled down`));
+  }
+
+  const sheets = [
+    ['', '.plus', 'new entry'], ['budgets', '.gauge', 'budget sheet'], ['budgets', '.heading .link', 'every category'],
+    ['accounts', '.account.new', 'account sheet'], ['categories', '.sort-row .row', 'category sheet'],
+  ];
+  for (const [path, opener, name] of sheets) {
+    await visit(path);
+    document.querySelector(opener).click();
+    await until(() => document.querySelector('dialog[open]'));
+    found.push(...problems(name));
+    const dialog = all('dialog[open]').at(-1);
+    const panel = dialog.querySelector('.panel');
+    const save = panel.querySelector('.save');
+    if (getComputedStyle(panel).overflowY !== 'auto' && save?.getBoundingClientRect().bottom > innerHeight) {
+      found.push(`${name}: the save button is below the bottom of the screen`);
+    }
+    categoriesInView ??= panel.querySelector('.entry-choices')?.querySelectorAll('[data-id]').length;
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await until(() => !document.querySelector('dialog'));
+  }
+
+  await visit('');
+  document.documentElement.style.fontSize = '';
+  return { problems: found, categoriesInView };
+}

@@ -33,6 +33,9 @@ drop the `site` folder in. The address stays the same and your records carry ove
 
 Cairn makes its own tables. On another device, open the app and choose **Sign in**.
 
+**Repeating entries.** With cloud storage on, Cairn checks for changes from your other devices before
+it adds one that's due. Without a connection it waits, and shows it under **Coming up** until then.
+
 **Reading the records.** In the database's console, run
 `SELECT * FROM entries ORDER BY person, date DESC;`
 
@@ -105,13 +108,16 @@ completely the app has to be added again, because the iPhone only reads that set
 Bringing in the same thing twice adds nothing, and an import can be removed again from the same
 screen.
 
+Cairn keeps one currency, so rows in another one are left out. So is money you lent or borrowed,
+because it's neither spent nor received. The preview says how many rows that is.
+
 Money Tracker can export a file from its own **Settings**, but that needs their Premium plan.
 These ways are free:
 
 - **Its AI assistant.** Ask for one month at a time and paste the answer into Cairn. The free
   version allows a limited number of chats a day, and questions go to Google. A good one is:
   *List every transaction in December 2026 as CSV with the columns Date, Type, Category, Amount,
-  Account, Note. Write dates like 2026-12-29. Include every entry and leave out totals.*
+  Currency, Account, Note. Write dates like 2026-12-29. Include every entry and leave out totals.*
 - **Screenshots** of each month's list, typed up as a CSV file.
 - **An iPhone backup** made on a computer with Apple's free Apple Devices app. The old app's
   records can then be taken out of it. Leave **Encrypt local backup** off, and remember the backup
@@ -119,7 +125,7 @@ These ways are free:
 - **The developer.** Their privacy policy offers a portable copy of your data where the law gives
   you that right. This only helps if you signed in, because otherwise they have nothing to send.
 
-The assistant and the backup haven't been tried with a real copy of Money Tracker yet.
+The backup has been tried with a real copy of Money Tracker. The assistant hasn't yet.
 
 ## Change something later
 

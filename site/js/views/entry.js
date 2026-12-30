@@ -201,7 +201,8 @@ export function openEntry({ entry, rule, type = 'expense', accountId, categoryId
             changes.push(put('repeats', { id: repeatId, ...fields, every: draft.every, next, anchor: day }));
           }
         }
-        const saved = await attempt(async () => { await commit(changes); await postDue(); });
+        const repeat = changes.find((c) => c.table === 'repeats')?.row;
+        const saved = await attempt(async () => { await commit(changes); await postDue({ saved: repeat?.id }); });
         if (!saved) return;
         await close();
         toast(budgetNews(before, budgetsUsed(fields.categoryId)) ?? (source ? 'Changes saved' : 'Saved'));

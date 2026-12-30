@@ -4,7 +4,7 @@ import { h, toast } from './dom.js';
 import { icon } from './icons.js';
 import { today } from './dates.js';
 import { guessCurrency, sampleData } from './defaults.js';
-import { cloudState, keepInStep, whenCloudChanges } from './cloud.js';
+import { cloudState, keepInStep, whenCloudChanges, whenRepeatsAdded } from './cloud.js';
 import { setCurrency, setMasked } from './money.js';
 import { isDemo, isInstalled, isIOS } from './platform.js';
 import { addNewStarters, cloudLogin, device, onChange, openStore, postDue, replaceEverything, settings, usesAccounts } from './store.js';
@@ -112,10 +112,13 @@ function render() {
   if (focused) document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
+function sayAdded(count) {
+  if (count) toast(`${count} repeating ${count === 1 ? 'entry' : 'entries'} added`);
+}
+
+/** Adds the repeats that have come due. With cloud storage on, that waits for the next sync. */
 async function addDue() {
-  if (!settings()) return;
-  const added = await postDue();
-  if (added) toast(`${added} repeating ${added === 1 ? 'entry' : 'entries'} added`);
+  if (settings()) sayAdded(await postDue());
 }
 
 async function start() {
@@ -147,6 +150,7 @@ async function start() {
       if (['settings', 'cloud'].includes(route()[0]) || trouble !== Boolean(problem)) refresh();
       trouble = Boolean(problem);
     });
+    whenRepeatsAdded(sayAdded);
     keepInStep();
   }
 

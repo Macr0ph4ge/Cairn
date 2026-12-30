@@ -282,25 +282,28 @@ export async function addNewStarters() {
   await commit(changes);
 }
 
-/** Adds any repeating entries that have come due. Runs whenever the app is opened. */
-export async function postDue() {
+/** Adds any repeating entries that have come due, and returns how many. With cloud storage on, this copy may
+    be out of date: another device may have stopped a repeat, or corrected what it added. So then they wait
+    until just after a sync, except `saved`, the repeat that was changed here a moment ago. */
+export async function postDue({ synced = false, saved } = {}) {
   const day = today();
   const changes = [];
   let added = 0;
   for (const rule of data.repeats.values()) {
-    if (rule.next > day) continue;
+    if (rule.next > day || (cloudLogin() && !synced && rule.id !== saved)) continue;
     const due = collectDue(rule, day);
-    changes.push(...due.entries.map((e) => put('entries', e)), put('repeats', due.repeat));
-    added += due.entries.filter(inSight).length;
+    const fresh = due.entries.filter((e) => !data.entries.has(e.id)); // one that's here may have been corrected
+    changes.push(...fresh.map((e) => put('entries', e)), put('repeats', due.repeat));
+    added += fresh.filter(inSight).length;
   }
   if (changes.length) await commit(changes);
   return added;
 }
 
-/** Repeats due in the next `days` days. */
+/** Repeats due in the next `days` days, and any that are due but still waiting for a sync. */
 export const comingUp = (days = 7) => {
   const now = today();
-  return repeats().filter((r) => r.next > now && r.next <= addDays(now, days));
+  return repeats().filter((r) => (r.next > now || cloudLogin()) && r.next <= addDays(now, days));
 };
 
 /** Entries added or changed since the last backup. */

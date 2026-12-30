@@ -29,11 +29,13 @@ export function d1(path = ':memory:') {
       if (v === undefined) throw new Error('D1: undefined value');
       if (typeof v === 'string' && Buffer.byteLength(v) > 2_000_000) throw new Error('D1: value over 2 MB');
     }
+    // Older versions of Node 22 only take a value for ?1 by its name.
+    const given = sql.includes('?1') ? [Object.fromEntries(values.map((value, i) => [`?${i + 1}`, value]))] : values;
     const run = () => {
       const ready = db.prepare(sql);
       const reads = /^\s*(SELECT|PRAGMA)/i.test(sql);
-      const results = reads ? ready.all(...values).map((row) => ({ ...row })) : [];
-      const changes = reads ? 0 : Number(ready.run(...values).changes);
+      const results = reads ? ready.all(...given).map((row) => ({ ...row })) : [];
+      const changes = reads ? 0 : Number(ready.run(...given).changes);
       return { success: true, results, meta: { changes } };
     };
     return {

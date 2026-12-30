@@ -11,6 +11,7 @@ let masked = false;
 const formatters = new Map();
 
 export function setCurrency(code) { currency = code; }
+export const currencyCode = () => currency;
 export function setMasked(on) { masked = on; }
 
 function formatter(options) {

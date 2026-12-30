@@ -4,14 +4,15 @@
 import { csvCell, makeBackup, readBackup, toCsv } from '/js/backup.js';
 import { evaluate, press } from '/js/calc.js';
 import { niceTicks } from '/js/charts.js';
-import { cloudState, moveIn, signOut, sync } from '/js/cloud.js';
+import { cloudState, moveIn, signOut, sync, whenRepeatsAdded } from '/js/cloud.js';
 import {
   addDays, addMonths, contains, daysBetween, monthKeyOf, monthPeriod, periodOf, shiftPeriod, today, weekPeriod, yearPeriod,
 } from '/js/dates.js';
 import { HUES, sampleData, STARTER_SET, starterAccounts, starterCategories, starterSettings } from '/js/defaults.js';
 import { CATEGORY_ICONS } from '/js/icons.js';
 import {
-  accountKind, buildEntries, dressCategory, guessLayout, matchCategory, namesIn, readAmount, readDate, readRows,
+  accountKind, accountName, buildEntries, categoryName, dressCategory, guessLayout, matchAccount, matchCategory, namesIn, readAmount,
+  readDate, readRows,
 } from '/js/importer.js';
 import { decimals, money, setCurrency, setMasked, toUnits, typedFrom } from '/js/money.js';
 import { collectDue, following } from '/js/repeats.js';
@@ -459,6 +460,46 @@ test('repeats: an account that hasn’t arrived yet is unknown, not “undefined
   const words = [repeatsView()].flat(Infinity).map((el) => el.textContent).join(' ');
   same([words.includes('Unknown'), words.includes('undefined')], [true, false]);
 });
+const bill = (id, units, next = today()) => ({ id, type: 'expense', units, categoryId: 'utilities', accountId: 'bank', note: '', every: 'month', anchor: Number(next.slice(8)), next });
+test('repeats: with cloud storage on, they wait for news from other devices', async () => {
+  const day = today();
+  const old = [bill('power', 95000), bill('gym', 80000), bill('rent', 900000)];
+  let reply = {};
+  let added;
+  whenRepeatsAdded((count) => { added = count; });
+  await store.replaceEverything(basics());
+  await withServer(() => reply, async () => {
+    await moveIn(theirs(SAM));
+    await store.writeQuietly(old.map((rule) => store.put('repeats', rule))); // as they were when this phone was last open
+    same([await store.postDue(), here()], [0, []], 'an old copy adds nothing');
+    reply = { error: 'database' };
+    await sync();
+    same(here(), [], 'nor if it can’t be checked');
+    same(store.comingUp().map((rule) => rule.id), ['power', 'gym', 'rent'], 'until then they’re shown as coming up');
+    same([repeatsView()].flat(Infinity).map((el) => el.textContent).join(' ').match(/Due today/g)?.length, 3);
+
+    // In the meantime another device added the power bill and corrected it, and stopped the gym.
+    reply = { records: [saved('entries', entry(`power@${day}`, { units: 134500, date: day })), saved('repeats', collectDue(old[0], day).repeat), deleted('repeats', 'gym')] };
+    await sync();
+    same(store.entries().map((e) => [e.id, e.units]).sort(), [[`power@${day}`, 134500], [`rent@${day}`, 900000]]);
+    same([added, store.comingUp()], [1, []]);
+  });
+});
+test('repeats: one that was just saved here doesn’t wait, but the others still do', async () => {
+  const [day, before] = [today(), addDays(today(), -7)];
+  await store.replaceEverything(basics());
+  await withServer(() => ({}), async () => {
+    await moveIn(theirs(SAM));
+    await store.writeQuietly([store.put('repeats', bill('old', 1000))]);
+    await store.commit([store.put('repeats', { ...bill('new', 2000, before), every: 'week' })]);
+    same([await store.postDue({ saved: 'new' }), here()], [2, [`new@${before}`, `new@${day}`].sort()]);
+  });
+});
+test('repeats: an entry that’s here already isn’t replaced, as it may have been corrected', async () => {
+  const [day, id] = [today(), `power@${today()}`];
+  await store.replaceEverything(basics({ repeats: [bill('power', 95000)], entries: [entry(id, { units: 134500, date: day })] }));
+  same([await store.postDue(), store.entries().map((e) => e.units), store.repeats()[0].next > day], [0, [134500], true]);
+});
 test('syncing: a batch of long Chinese notes gets through', async () => {
   await store.replaceEverything(basics());
   await withServer(() => ({}), async () => {
@@ -595,6 +636,7 @@ async function bringIn(file, change = {}) {
   return { layout, items: readRows(rows, layout) };
 }
 const brief = (items) => items.map((i) => (i.problem ? i.problem : [i.date, i.type, i.units / 1000, i.category, i.note]));
+const amounts = (items) => items.map((i) => i.problem ?? i.units / 1000);
 
 test('files: quotes, commas and line breaks inside cells', async () => {
   same(await readOne(csv('Date,Note\r\n2026-12-29,"Bread, milk"\r\n2026-12-28,"She said ""hi""\nthen left"\r\n')),
@@ -703,6 +745,28 @@ test('import: text pasted from a chat, a table or a spreadsheet', () => {
   same(read('Date,Amount\n2026-12-29,-12.50\n2026-12-28,-3').map((e) => e[2]), [12.5, 3], 'a minus sign is not a bullet');
   refuses(() => readPasted(' \n```\n'), /nothing there/);
 });
+test('import: rows in another currency are left out', async () => {
+  const other = 'a currency other than MYR';
+  const read = async (text, change) => amounts((await bringIn(csv(text), change)).items);
+  const trip = 'Date,Category,Amount,Currency\n2026-12-29,Hotel,100,USD\n2026-12-28,Food,12.50,myr\n2026-12-27,Food,8,RM\n2026-12-26,Food,9,\n2026-12-25,Food,10,Malaysian Ringgit\n2026-12-24,Food,11,$\n2026-12-23,Food,12,US Dollar\n';
+  same(await read(trip), [other, 12.5, 8, 9, 10, other, other]);
+  same(await read(trip, { columns: { date: 0, category: 1, amount: 2 } }), [100, 12.5, 8, 9, 10, 11, 12], 'unless you say it isn’t the currency');
+  same(await read('Date,Amount\n2026-12-29,USD 100.00\n2026-12-28,RM12.50\n2026-12-27,S$8\n2026-12-26,$9\n2026-12-25,20 sgd\n2026-12-24,RM 47 (USD 10)\n2026-12-23,€5'), [other, 12.5, other, 9, other, 47, other], 'beside the amount');
+  same(await read('Date,Debit (USD),Credit (USD)\n2026-12-29,100,\n2026-12-28,,50'), [other, other], 'in the heading');
+  same(await read('Date,Debit (RM),Credit (RM)\n2026-12-29,100,\n2026-12-28,,50'), [100, 50]);
+  same(await read('Date,Amount,Currency rate\n2026-12-29,100,4.47'), [100], 'a rate isn’t a currency');
+  same(await read('Date,Amount,Currency\n2026-12-29,100,USD\n2026-12-28,5,MYR\nTotal,,2'), [other, 5], 'and a stray number doesn’t stop it being one');
+  setCurrency('SGD');
+  const rows = [['日期', '金额', '币种'], ['2026-12-29', '5', '$'], ['2026-12-28', '6', 'SGD'], ['2026-12-27', '7', 'RMB']];
+  same(amounts(readRows(rows, guessLayout(rows))), [5, 6, 'a currency other than SGD'], 'its own sign counts');
+  setCurrency('MYR');
+});
+test('import: money lent or borrowed is neither spent nor received', async () => {
+  const kinds = async (...types) => (await bringIn(csv(`Date,Type,Amount\n${types.map((type) => `2026-12-29,${type},50`).join('\n')}`))).items.map((i) => i.problem ?? i.type);
+  const lent = ['Lend', 'Lent', 'Borrow', 'Borrowed', 'Loan', 'Loan given', 'Debt', 'Debt collection', 'Repayment', 'Hutang', 'Piutang', 'Pinjaman', '借出', '借入', '借給', '还款', '還款', '收债', '債務'];
+  same(await kinds(...lent), lent.map(() => 'money lent or borrowed'));
+  same(await kinds('Expense', 'Income', 'Debit', 'Credit', 'Loan payment 1234'), ['expense', 'income', 'expense', 'income', 'expense'], 'what a bank calls a loan is still money spent');
+});
 test('import: which way round the dates are', async () => {
   const order = async (...dates) => { const { layout } = await bringIn(csv(`Date,Amount\n${dates.map((d) => `${d},5`).join('\n')}`)); return [layout.order, layout.orderSure]; };
   same(await order('03/04/2026', '25/04/2026'), ['dmy', true]);
@@ -722,6 +786,17 @@ test('import: names find their category, or get a fitting new one', () => {
   same([matchCategory('Food', 'expense', mine), matchCategory('Fruit', 'expense', mine)], [null, null], 'close isn’t the same');
   same([dressCategory('Food', 0), dressCategory('Baby', 0)], [{ icon: 'cutlery', hue: 'coral' }, { icon: 'kite', hue: 'pink' }]);
   same(['My Visa', 'Tunai', 'Main'].map(accountKind), ['card', 'cash', 'bank']);
+});
+test('import: names too long to keep, or alike apart from their brackets, are known the next time', () => {
+  const list = (...names) => names.map((name) => ({ id: name, type: 'expense', name }));
+  const long = 'Subscriptions & Memberships';
+  same([categoryName(long), categoryName('Eating out with friends and family'), categoryName(`${'x'.repeat(23)}🍜`)], ['Subscriptions & Membersh', 'Eating out with friends', 'x'.repeat(23)]);
+  same(accountName(`${long} for everyone`), 'Subscriptions & Memberships for everyone');
+  same(matchCategory(long, 'expense', list('Food', categoryName(long))), categoryName(long));
+  same(matchCategory('Eating out with friends and family', 'expense', list('Eating out with friends ')), 'Eating out with friends ', 'as version 3.0.2 cut it');
+  same(['Food (lunch)', 'food (dinner)', 'Food'].map((name) => matchCategory(name, 'expense', list('Food (lunch)', 'Food (dinner)'))), ['Food (lunch)', 'Food (dinner)', 'Food (lunch)']);
+  same(['Cash (RM)', 'Cash (USD)'].map((name) => matchAccount(name, list('Cash (RM)', 'Cash (USD)'))), ['Cash (RM)', 'Cash (USD)']);
+  same(matchCategory('Transportation (bus, train and LRT)', 'expense', starterCategories()), 'transport');
 });
 test('import: the same file twice adds nothing the second time', async () => {
   const { items } = await bringIn(csv('Date,Category,Amount,Note\n2026-12-29,Coffee,8,Latte\n2026-12-29,Coffee,8,Latte\n2026-12-28,Coffee,8,Latte'));

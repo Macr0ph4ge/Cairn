@@ -4,7 +4,7 @@
 
 import { LOCALE } from './dates.js';
 import { FALLBACK } from './defaults.js';
-import { toUnits } from './money.js';
+import { currencyChoices, currencyCode, currencySymbol, toUnits } from './money.js';
 
 /* ---- Which column is which ------------------------------------------------------------- */
 
@@ -13,6 +13,7 @@ export const COLUMNS = {
   amount: 'Amount',
   expense: 'Spent amount',
   income: 'Received amount',
+  currency: 'Currency',
   type: 'Spent or received',
   category: 'Category',
   detail: 'Subcategory',
@@ -31,6 +32,7 @@ const HEADINGS = [
   ['expense', ['expense', 'expenses', 'spent', 'debit', 'withdrawal', 'money out', 'out', 'perbelanjaan', 'pengeluaran', '支出', '支出金额', '지출', 'gasto', 'dépense', 'ausgabe']],
   ['income', ['income', 'received', 'credit', 'deposit', 'money in', 'in', 'pendapatan', 'pemasukan', '收入', '收入金额', '수입', 'ingreso', 'revenu', 'einnahme']],
   ['amount', ['amount', 'money', 'sum', 'value', 'price', 'total', 'cost', 'jumlah', 'amaun', 'nominal', '金额', '金額', '금액', 'importe', 'monto', 'valor', 'montant', 'betrag', 'importo', 'số tiền', 'จำนวนเงิน']],
+  ['currency', ['currency', 'currency code', 'ccy', 'mata wang', 'mata uang', '币种', '幣種', '货币', '貨幣', '通貨', '통화', 'moneda', 'moeda', 'devise', 'währung', 'valuta', 'tiền tệ', 'loại tiền', 'สกุลเงิน']],
   ['account', ['account', 'account name', 'from account', 'wallet', 'payment method', 'payment', 'paid with', 'asset', 'akaun', 'akun', 'dompet', '账户', '帳戶', '资产', '資產', '支付方式', '계좌', 'cuenta', 'conta', 'compte', 'konto', 'tài khoản', 'บัญชี']],
   ['note', ['note', 'notes', 'remark', 'remarks', 'memo', 'description', 'details', 'detail', 'comment', 'comments', 'title', 'name', 'item', 'payee', 'merchant', 'nota', 'catatan', 'keterangan', '备注', '備註', '说明', '說明', '名称', 'メモ', '메모', 'ghi chú', 'หมายเหตุ']],
 ];
@@ -67,6 +69,9 @@ export function guessLayout(rows) {
   const body = rows.slice(header + 1);
   const sample = (i) => body.slice(0, 200).map((row) => row[i] ?? '').filter(Boolean);
   const free = () => rows[Math.max(header, 0)].map((_, i) => i).filter((i) => !Object.values(columns).includes(i));
+
+  // An exchange rate can have "currency" in its heading too, but a currency has no digits in it.
+  if (columns.currency !== undefined && share(sample(columns.currency), (v) => /\d/.test(v)) > 0.5) delete columns.currency;
 
   // Fall back on what the values look like.
   if (columns.date === undefined) columns.date = free().find((i) => share(sample(i), (v) => readDate(v, 'dmy') ?? readDate(v, 'mdy')) > 0.8);
@@ -167,9 +172,29 @@ export function readAmount(value, comma = false) {
   return negative ? -number : number;
 }
 
+/* ---- Currencies ------------------------------------------------------------------------------ */
+
+// Other ways to write some of them. A plain $ or ¥ isn't here, as some apps show one for any currency.
+const ALSO_WRITTEN = {
+  RM: 'MYR', S$: 'SGD', US$: 'USD', A$: 'AUD', HK$: 'HKD', NT$: 'TWD', NTD: 'TWD', RMB: 'CNY', RP: 'IDR',
+  '€': 'EUR', '£': 'GBP', '฿': 'THB', '₫': 'VND', '₱': 'PHP', '₩': 'KRW', '₹': 'INR',
+};
+let currencies;
+
+const wordsOf = (text) => text.normalize('NFKC').toUpperCase().match(/[\p{L}\p{Sc}]+/gu) ?? [];
+
+/** The code of the first currency in some text, such as 'usd', 'S$20', 'Amount (RM)' or 'US Dollar'. */
+function currencyIn(text) {
+  currencies ??= new Map([...currencyChoices().flatMap(({ code, name }) => [[wordsOf(name).join(' '), code], [code, code]]), ...Object.entries(ALSO_WRITTEN)]);
+  const words = wordsOf(text);
+  return words.map((word) => currencies.get(word)).find(Boolean) ?? currencies.get(words.join(' '));
+}
+
 /* ---- Spent, received or moved ------------------------------------------------------------------- */
 
 const KINDS = [
+  // Only when that's all it says: a bank's "Loan payment 1234" is money spent.
+  ['debt', /^(len[dt]|lending|loans?|borrow(ed|ing)?|debts?|repay(ment)?|pinjam(an)?|(h|pi)?utang)( (in|out|given|taken|collection))?$|^(借[入出款给給贷貸]|[还還][款债債]|收[债債]|[债債][务務])$/],
   ['transfer', /transfer|moved|pindah|转账|轉帳|转移|이체/],
   ['income', /income|receiv|credit|deposit|earning|pendapatan|pemasukan|收入|수입|ingreso|revenu|einnahme|^in$|^\+$/],
   ['expense', /expens|spen[dt]|debit|withdraw|payment|purchase|perbelanjaan|belanja|pengeluaran|支出|消费|지출|gasto|dépense|ausgabe|^out$|^[-−]$/],
@@ -259,12 +284,21 @@ const PICTURES = [
 ];
 const HUE_ORDER = ['sky', 'pink', 'lime', 'lilac', 'amber', 'mint', 'coral'];
 
+/** A name cut to what fits, without leaving a space or half an emoji at the end. */
+const cut = (name, most) => name.slice(0, most).replace(/[\uD800-\uDBFF]$/, '').trim();
+export const categoryName = (name) => cut(name, 24);
+export const accountName = (name) => cut(name, 40);
+export const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+/** Finds a name in a list, whole or as an earlier import cut it. If it isn't there, brackets and dots
+    don't have to match. Starting with that would take Cash (USD) for Cash (RM). */
+const named = (name, list, short) =>
+  list.find((it) => sameName(short(it.name), short(name))) ?? list.find((it) => plain(it.name) === plain(name));
+
 /** The existing category that fits a name, or null. */
 export function matchCategory(name, type, categories) {
-  const text = plain(name);
   const mine = categories.filter((c) => c.type === type);
-  return mine.find((c) => plain(c.name) === text)?.id
-    ?? mine.find((c) => SAME_AS[type][c.id]?.test(text))?.id ?? null;
+  return (named(name, mine, categoryName) ?? mine.find((c) => SAME_AS[type][c.id]?.test(plain(name))))?.id ?? null;
 }
 
 /** What a new category made from this name should look like. */
@@ -279,7 +313,7 @@ const ACCOUNT_WORDS = [
 ];
 export const accountKind = (name) => ACCOUNT_WORDS.find(([, words]) => words.test(plain(name)))?.[0] ?? 'bank';
 
-export const matchAccount = (name, accounts) => accounts.find((a) => plain(a.name) === plain(name))?.id ?? null;
+export const matchAccount = (name, accounts) => named(name, accounts, accountName)?.id ?? null;
 
 /* ---- Putting it together --------------------------------------------------------------------------------- */
 
@@ -292,21 +326,31 @@ export function readRows(rows, layout) {
   const body = rows.slice(header + 1);
   const amounts = columns.amount === undefined ? [] : body.map((row) => readAmount(at(row, 'amount'), comma));
   const signed = amounts.some((n) => n < 0); // then the sign says which way the money went
+  const [ours, sign] = [currencyCode(), currencySymbol()];
+  const titles = rows[header] ?? [];
 
   return body.map((row, i) => {
     const line = header + 2 + i;
     const date = readDate(at(row, 'date'), order);
     let kind = columns.type === undefined ? null : kindOf(at(row, 'type'));
     let amount = amounts[i] ?? null;
+    let field = 'amount'; // where that came from
     if (columns.amount === undefined) {
       const [out, into] = [readAmount(at(row, 'expense'), comma), readAmount(at(row, 'income'), comma)];
       amount = out || into;
-      kind ??= out ? 'expense' : 'income';
+      field = out ? 'expense' : 'income';
+      kind ??= field;
     }
     if (!date && amount === null) return null; // totals, blank lines and footers
     const units = amount === null ? 0 : toUnits(Math.abs(amount));
     if (!date) return { line, problem: 'no date' };
     if (!units) return { line, problem: 'no amount' };
+    // Cairn has one currency, so 100 dollars would become 100 ringgit. If the row has no currency of its
+    // own, one that's beside the amount or in the heading above it counts.
+    const said = at(row, 'currency');
+    const code = said === sign ? ours : said ? currencyIn(said) : currencyIn(at(row, field)) ?? currencyIn(at(titles, field)) ?? ours;
+    if (code !== ours) return { line, problem: `a currency other than ${ours}` };
+    if (kind === 'debt') return { line, problem: 'money lent or borrowed' }; // neither spent nor received
 
     const category = at(row, 'category');
     kind ??= signed ? (amount < 0 ? 'expense' : 'income') : EARNED.test(category) ? 'income' : 'expense';

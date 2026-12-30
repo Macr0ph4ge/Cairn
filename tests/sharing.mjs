@@ -19,7 +19,7 @@ const closeSheet = `(() => {
 })()`;
 
 /** Works a phone the way a person would. `found` collects anything that doesn't fit. */
-function hands(page, found) {
+export function hands(page, found) {
   const front = `([...document.querySelectorAll('dialog[open]:not([data-closing])')].at(-1) ?? document.body)`;
   const text = (value) => JSON.stringify(value);
   const until = page.until;
@@ -47,12 +47,17 @@ function hands(page, found) {
         found.push(...problems.filter((problem) => !(mayShorten && problem.includes(': shortened: '))));
       }
     },
-    entries: () => page.run(`return [...document.querySelectorAll('.days .row-title')].map((el) => el.textContent);`),
-    record: async (amount, category, note) => {
-      await press('the + button', `document.querySelector('.plus')`);
+    type: async (amount) => {
       for (const key of amount) await press(`the ${key} key`, `[...document.querySelectorAll('.key')].find((el) => el.textContent === '${key}')`);
+    },
+    entries: () => page.run(`return [...document.querySelectorAll('.days .row-title')].map((el) => el.textContent);`),
+    /** `more` can fill in the rest before it's saved. */
+    record: async (amount, category, note, more) => {
+      await press('the + button', `document.querySelector('.plus')`);
+      await me.type(amount);
       await press(`the ${category} tile`, `document.querySelector('[data-id="${category}"]')`);
       await me.fill('Note', note);
+      await more?.();
       await me.tap('Save RM');
       await until('the entry to appear', `!document.querySelector('dialog') && document.querySelector('.days')?.innerText.includes(${text(note)})`);
     },

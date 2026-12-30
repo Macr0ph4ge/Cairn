@@ -7,7 +7,8 @@ import { block, heading, iconButton, innerBar, nativePicker, page, segmented, st
 import { fullDay, monthKeyOf } from '../dates.js';
 import { ACCOUNT_KINDS, HUES } from '../defaults.js';
 import {
-  accountKind, buildEntries, COLUMNS, dressCategory, guessLayout, matchAccount, matchCategory, namesIn, readRows,
+  accountKind, accountName, buildEntries, categoryName, COLUMNS, dressCategory, guessLayout, matchAccount, matchCategory, namesIn,
+  readRows, sameName,
 } from '../importer.js';
 import { money } from '../money.js';
 import {
@@ -118,7 +119,7 @@ function review() {
     existing: entries(), importId: 'check', now: Date.now(),
   });
 
-  const look = (name, pick, i) => (pick === NEW ? { ...dressCategory(name, i), name } : category(pick));
+  const look = (name, pick, i) => (pick === NEW ? { ...dressCategory(name, i), name: categoryName(name) } : category(pick));
   const looks = new Map(names.categories.map((n, i) => [n.key, look(n.name, categoryPicks.get(n.key), i)]));
 
   return [
@@ -243,18 +244,22 @@ async function save(items, names, looks, categoryPicks, accountPicks, home) {
     const pick = categoryPicks.get(n.key);
     if (pick !== NEW) { categoryIds.set(n.key, pick); continue; }
     const { icon: picture, hue } = looks.get(n.key);
-    const id = newId();
+    const name = categoryName(n.name);
+    const made = changes.find(({ row }) => row.type === n.type && sameName(row.name, name)); // two long names can end up the same
+    const id = made?.row.id ?? newId();
     categoryIds.set(n.key, id);
-    changes.push(put('categories', { id, type: n.type, name: n.name.slice(0, 24), icon: picture, hue: hue in HUES ? hue : 'slate', order: nextOrder[n.type]++, importId }));
+    if (!made) changes.push(put('categories', { id, type: n.type, name, icon: picture, hue: hue in HUES ? hue : 'slate', order: nextOrder[n.type]++, importId }));
   }
   const accountIds = new Map([['', home]]);
   let accountOrder = orders(accounts());
   for (const n of names.accounts) {
     const pick = accountPicks.get(n.name);
     if (pick !== NEW) { accountIds.set(n.name, pick); continue; }
-    const id = newId();
+    const name = accountName(n.name);
+    const made = changes.find(({ table, row }) => table === 'accounts' && sameName(row.name, name));
+    const id = made?.row.id ?? newId();
     accountIds.set(n.name, id);
-    changes.push(put('accounts', { id, name: n.name.slice(0, 40), kind: accountKind(n.name), opening: 0, order: accountOrder++, archived: false, importId }));
+    if (!made) changes.push(put('accounts', { id, name, kind: accountKind(n.name), opening: 0, order: accountOrder++, archived: false, importId }));
   }
   const { entries: list } = buildEntries(items, {
     categoryFor: (type, name) => categoryIds.get(`${type}/${name}`), accountFor: (name) => accountIds.get(name) ?? home,

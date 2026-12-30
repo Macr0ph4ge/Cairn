@@ -5,7 +5,8 @@
 // devices comes down in the same trip.
 
 import {
-  addNewStarters, clearOut, cloudLogin, del, keepUsedAccounts, put, record, RECORDS, snapshot, waiting, whenQueued, writeQuietly,
+  addNewStarters, clearOut, cloudLogin, del, keepUsedAccounts, postDue, put, record, RECORDS, snapshot, waiting, whenQueued,
+  writeQuietly,
 } from './store.js';
 
 const BATCH = 400;
@@ -16,6 +17,9 @@ let busy = false;
 let problem = null; // 'offline', 'password', 'database', 'missing' or 'server'
 let changed = () => {};
 export const whenCloudChanges = (fn) => { changed = fn; };
+let repeatsAdded = () => {};
+/** Tells `fn` how many repeating entries were added after each sync. */
+export const whenRepeatsAdded = (fn) => { repeatsAdded = fn; };
 
 /** `problem` leaves out being offline, which sorts itself out. `me` is who's signed in. */
 export const cloudState = () => ({
@@ -222,6 +226,7 @@ async function trip() {
     if (visit !== started) return; // those accounts aren't for whoever has signed in since
     await keepUsedAccounts(gone);
     await addNewStarters();
+    repeatsAdded(await postDue({ synced: true }));
   } catch (error) {
     if (!(error instanceof CloudError)) console.error(error);
     if (visit !== started) return;

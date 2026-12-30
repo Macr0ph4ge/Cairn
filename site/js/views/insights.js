@@ -85,7 +85,7 @@ const sumType = (list) => list.reduce((sum, e) => sum + (e.type === ui.type ? e.
 
 function chartOf(period, previous, list, total, isNow) {
   if (period.kind === 'month') return runningChart(period, previous, list, total, isNow);
-  return period.kind === 'week' ? weekChart(period, list, total, isNow) : yearChart(period, list, total, isNow);
+  return period.kind === 'week' ? weekChart(period, list, total, isNow) : yearChart(period, list, total);
 }
 
 /** Month: the running total beside last month's, so you can see if you're ahead or behind. */
@@ -146,7 +146,7 @@ function weekChart(period, list, total, isNow) {
   ];
 }
 
-function yearChart(period, list, total, isNow) {
+function yearChart(period, list, total) {
   const { monthStart } = settings();
   const months = Array.from({ length: 12 }, (_, i) => {
     const key = `${period.key}-${String(i + 1).padStart(2, '0')}`;
@@ -231,7 +231,10 @@ export function categoryView(id, monthKey = thisMonth()) {
   const { monthStart } = settings();
   const period = monthPeriod(monthKey, monthStart);
   const all = entries().filter((e) => e.categoryId === id);
-  const inMonth = (key) => all.filter((e) => contains(monthPeriod(key, monthStart), e.date));
+  const inMonth = (key) => {
+    const inside = monthPeriod(key, monthStart);
+    return all.filter((e) => contains(inside, e.date));
+  };
   const sum = (list) => list.reduce((n, e) => n + e.units, 0);
   const list = inMonth(monthKey);
   const spent = sum(list);

@@ -28,8 +28,7 @@ export const importView = () => (draft ? review() : chooser());
 /* ---- Choosing what to bring in ------------------------------------------------------------- */
 
 function chooser() {
-  const past = new Map();
-  for (const e of snapshot().entries) if (e.importId) past.set(e.importId, [...(past.get(e.importId) ?? []), e]);
+  const past = Map.groupBy(snapshot().entries.filter((e) => e.importId), (e) => e.importId);
   return [
     stage(
       innerBar('Bring in old records', { fallback: 'settings' }),
@@ -107,17 +106,20 @@ function review() {
   const names = namesIn(items);
   const home = openAccounts().some((a) => a.id === draft.home) ? draft.home : openAccounts()[0].id;
 
-  // Your own choice if you've made one, otherwise the best match, otherwise something new.
-  const categoryPick = ({ key, name, type }) => draft.categories.get(key) ?? (name ? matchCategory(name, type, categoriesOf(type)) ?? NEW : type === 'income' ? 'other-in' : 'other');
-  const accountPick = (name) => draft.accounts.get(name) ?? matchAccount(name, accounts()) ?? NEW;
+  // Your own choice if you've made one, otherwise the best match, otherwise something new. Worked out
+  // once for each name, because thousands of rows share only a few.
+  const categoryPicks = new Map(names.categories.map(({ key, name, type }) => [key,
+    draft.categories.get(key) ?? (name ? matchCategory(name, type, categoriesOf(type)) ?? NEW : type === 'income' ? 'other-in' : 'other')]));
+  const accountPicks = new Map(names.accounts.map(({ name }) => [name, draft.accounts.get(name) ?? matchAccount(name, accounts()) ?? NEW]));
+  const idOf = (pick, name) => (pick === NEW ? `${NEW}:${name}` : pick);
   const { entries: ready, repeated } = buildEntries(items, {
-    categoryFor: (type, name) => { const pick = categoryPick({ key: `${type}/${name}`, name, type }); return pick === NEW ? `${NEW}:${name}` : pick; },
-    accountFor: (name) => { const pick = name ? accountPick(name) : home; return pick === NEW ? `${NEW}:${name}` : pick; },
+    categoryFor: (type, name) => idOf(categoryPicks.get(`${type}/${name}`), name),
+    accountFor: (name) => idOf(name ? accountPicks.get(name) : home, name),
     existing: entries(), importId: 'check', now: Date.now(),
   });
 
-  const look = (type, name, pick, i) => (pick === NEW ? { ...dressCategory(name, i), name } : category(pick));
-  const looks = new Map(names.categories.map((n, i) => [n.key, look(n.type, n.name, categoryPick(n), i)]));
+  const look = (name, pick, i) => (pick === NEW ? { ...dressCategory(name, i), name } : category(pick));
+  const looks = new Map(names.categories.map((n, i) => [n.key, look(n.name, categoryPicks.get(n.key), i)]));
 
   return [
     stage(
@@ -159,14 +161,14 @@ function review() {
           const c = looks.get(n.key);
           const options = [...(n.name ? [[NEW, 'New category']] : []), ...categoriesOf(n.type).map((mine) => [mine.id, mine.name])];
           return mapRow(block(c.icon, c.hue, 'small'), n.name || 'No category', `${counted(n.count)}, ${n.type === 'income' ? 'received' : 'spent'}`,
-            options, categoryPick(n), (v) => { draft.categories.set(n.key, v); refresh(); });
+            options, categoryPicks.get(n.key), (v) => { draft.categories.set(n.key, v); refresh(); });
         }))),
 
       usesAccounts() && h('section', {},
         heading('Accounts', names.accounts.length > 0 && h('span', {}, 'Tap to change')),
         h('div', { class: 'card' },
           names.accounts.map((n) => {
-            const pick = accountPick(n.name);
+            const pick = accountPicks.get(n.name);
             const kind = ACCOUNT_KINDS[pick === NEW ? accountKind(n.name) : account(pick).kind];
             return mapRow(block(kind.icon, kind.hue, 'small'), n.name, counted(n.count),
               [[NEW, 'New account'], ...accounts().map((a) => [a.id, a.name])], pick, (v) => { draft.accounts.set(n.name, v); refresh(); });
@@ -178,7 +180,7 @@ function review() {
       bad.length > 0 && h('p', { class: 'hint' }, icon('alert', 18), leftOut(bad)),
       moves > 0 && h('p', { class: 'hint' }, icon('alert', 18),
         `${counted(moves)} moved money between accounts and will be left out, because accounts are turned off in Settings.`),
-      h('button', { class: 'button', disabled: !ready.length, onclick: () => save(items, names, looks, categoryPick, accountPick, home) },
+      h('button', { class: 'button', disabled: !ready.length, onclick: () => save(items, names, looks, categoryPicks, accountPicks, home) },
         ready.length ? `Bring in ${counted(ready.length)}` : 'Nothing to bring in')),
   ];
 }
@@ -194,10 +196,10 @@ function sampleOf(good) {
 }
 
 function leftOut(bad) {
-  const reasons = new Map();
-  for (const { problem, line } of bad) reasons.set(problem, [...(reasons.get(problem) ?? []), line]);
-  return [...reasons].map(([problem, lines]) =>
-    `${lines.length} ${lines.length === 1 ? 'row has' : 'rows have'} ${problem} and will be left out (row ${lines.slice(0, 4).join(', ')}${lines.length > 4 ? '…' : ''}).`).join(' ');
+  return [...Map.groupBy(bad, (item) => item.problem)].map(([problem, items]) => {
+    const some = items.slice(0, 4).map((item) => item.line).join(', ');
+    return `${items.length} ${items.length === 1 ? 'row has' : 'rows have'} ${problem} and will be left out (row ${some}${items.length > 4 ? '…' : ''}).`;
+  }).join(' ');
 }
 
 const picker = (label, options, value, onpick) => {
@@ -229,7 +231,7 @@ function columnChoices(rows, layout, worked) {
 
 /* ---- Saving it ------------------------------------------------------------------------------------- */
 
-async function save(items, names, looks, categoryPick, accountPick, home) {
+async function save(items, names, looks, categoryPicks, accountPicks, home) {
   const importId = newId();
   const now = Date.now();
   const changes = [];
@@ -238,7 +240,7 @@ async function save(items, names, looks, categoryPick, accountPick, home) {
   const categoryIds = new Map();
   const nextOrder = { expense: orders(categoriesOf('expense')), income: orders(categoriesOf('income')) };
   for (const n of names.categories) {
-    const pick = categoryPick(n);
+    const pick = categoryPicks.get(n.key);
     if (pick !== NEW) { categoryIds.set(n.key, pick); continue; }
     const { icon: picture, hue } = looks.get(n.key);
     const id = newId();
@@ -248,7 +250,7 @@ async function save(items, names, looks, categoryPick, accountPick, home) {
   const accountIds = new Map([['', home]]);
   let accountOrder = orders(accounts());
   for (const n of names.accounts) {
-    const pick = accountPick(n.name);
+    const pick = accountPicks.get(n.name);
     if (pick !== NEW) { accountIds.set(n.name, pick); continue; }
     const id = newId();
     accountIds.set(n.name, id);
@@ -289,10 +291,10 @@ async function removeImport(importId, list) {
   const kept = [...mine.entries.filter((e) => !gone.has(e.id)), ...mine.repeats];
   const spareCategories = mine.categories.filter((c) => c.importId === importId && !budget(c.id) && !kept.some((e) => e.categoryId === c.id));
   const spareAccounts = mine.accounts.filter((a) => a.importId === importId && !kept.some((e) => e.accountId === a.id || e.toAccountId === a.id));
-  await attempt(() => commit([
+  const removed = await attempt(() => commit([
     ...[...gone].map((id) => del('entries', id)),
     ...spareCategories.map((c) => del('categories', c.id)),
     ...spareAccounts.map((a) => del('accounts', a.id)),
-  ]));
-  toast('Removed');
+  ]), 'Those couldn’t be removed, so nothing was changed. Please try again.');
+  if (removed) toast('Removed');
 }

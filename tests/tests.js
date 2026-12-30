@@ -17,6 +17,10 @@ import { decimals, money, setCurrency, setMasked, toUnits, typedFrom } from '/js
 import { collectDue, following } from '/js/repeats.js';
 import * as store from '/js/store.js';
 import { FileProblem, fromSerial, readPasted, readTables } from '/js/table.js';
+import { budgetsView } from '/js/views/budgets.js';
+import { homeView } from '/js/views/home.js';
+import { categoryView, insightsView } from '/js/views/insights.js';
+import { repeatsView } from '/js/views/settings.js';
 import { pack } from '/js/wall.js';
 
 const tests = [];
@@ -212,6 +216,29 @@ test('records: deleting a category refiles its entries', async () => {
   same(store.entries().find((e) => e.id === 'a').categoryId, 'other');
   same(store.budget('groceries'), undefined);
 });
+test('records: net worth is always the accounts added together', async () => {
+  await store.replaceEverything(sampleData('2026-12-29', 'MYR'));
+  const days = Array.from({ length: 30 }, (_, i) => addDays('2026-06-20', i * 7));
+  same(store.worthOn(days), days.map((day) => store.accounts().reduce((sum, a) => sum + store.balance(a.id, day), 0)));
+});
+test('records: each list is worked out again when it changes, and only then', async () => {
+  await store.replaceEverything(basics({
+    entries: [entry('shop', {}), entry('move', { type: 'transfer', categoryId: undefined, toAccountId: 'cash' })],
+  }));
+  const lists = ['accounts', 'openAccounts', 'budgets', 'repeats', 'entries'];
+  const renewed = async (...changes) => {
+    const before = lists.map((name) => store[name]());
+    await store.commit(changes);
+    return lists.filter((name, i) => store[name]() !== before[i]);
+  };
+  same(await renewed(store.deviceChange({ masked: false })), [], 'only how it looks');
+  same(await renewed(store.put('entries', entry('tea', {}))), ['entries']);
+  same(await renewed(store.put('budgets', { id: 'total', units: 5000 })), ['budgets']);
+  same(await renewed(store.put('accounts', { ...store.account('cash'), archived: true })), ['accounts', 'openAccounts']);
+  same(await renewed(store.del('categories', 'pets')), ['repeats', 'entries'], 'some may have been filed there');
+  same(await renewed(store.put('settings', { ...store.settings(), useAccounts: false })), ['repeats', 'entries'], 'moves go out of sight');
+  same([store.entries().map((e) => e.id).sort(), store.openAccounts().length, store.budgets().length], [['shop', 'tea'], 2, 1]);
+});
 test('categories: every starter has its own id, a picture and a colour', () => {
   const all = starterCategories();
   same(new Set(all.map((c) => c.id)).size, all.length);
@@ -293,12 +320,14 @@ test('accounts off: spreadsheets leave them out, and backups remember', async ()
 const SAM = { id: 1, name: 'Sam', owner: true };
 const MEI = { id: 2, name: 'Mei', owner: false };
 const saved = (kind, body, changed = 5) => ({ kind, id: body.id, changed, body });
+const deleted = (kind, id) => ({ kind, id, changed: 5, body: null });
 const theirs = (person, records = []) => ({ key: person.name, me: person, cursor: 0, records });
 
 /** Stands in for the server while `run` runs. `answer` gets what was sent, and can take its time. */
 async function withServer(answer, run) {
   const real = window.fetch;
-  window.fetch = async (url, { body, headers }) => {
+  window.fetch = async (url, { body, headers, keepalive }) => {
+    if (keepalive && new Blob([body]).size > 65_536) throw new TypeError('Failed to fetch'); // as every browser does
     const sent = JSON.parse(body);
     const reply = { records: [], cursor: sent.since, more: false, me: SAM, ...(await answer(sent, headers.Authorization.slice(7))) };
     return new Response(JSON.stringify(reply), { status: reply.error ? 401 : 200, headers: { 'Content-Type': 'application/json' } });
@@ -380,6 +409,64 @@ test('signing in again: what was deleted in the meantime stays deleted', async (
     await moveIn(theirs(SAM, [saved('entries', entry('a', {})), saved('entries', entry('b', {}))]));
     same([here(), cloudState().problem], [['b'], null]);
     same(sent.filter((c) => c.kind === 'entries').map((c) => [c.id, c.body]), [['a', null]]);
+  });
+});
+test('signing in: what was filed under a category deleted elsewhere counts as Other', async () => {
+  const rule = { id: 'food', type: 'expense', units: 1000, categoryId: 'pets', accountId: 'bank', note: '', every: 'month', anchor: 1, next: '2099-01-01' };
+  await store.replaceEverything(basics({
+    entries: [entry('vet', { date: today(), categoryId: 'pets' }), entry('bag', { date: today(), categoryId: 'other' })], repeats: [rule],
+  }));
+  await withServer(() => ({}), async () => {
+    await moveIn(theirs(SAM, [deleted('categories', 'pets')]));
+    same(store.byCategory(store.entries(), 'expense').map((g) => [g.category.name, g.count]), [['Other', 2]]);
+    same(store.repeats().map((r) => r.categoryId), ['other']);
+    for (const view of [homeView, insightsView, budgetsView, repeatsView, () => categoryView('other')]) view(); // these left the screen blank
+    same(store.snapshot().entries.find((e) => e.id === 'vet').categoryId, 'pets', 'what’s saved stays as it was');
+    await store.writeQuietly([store.put('categories', starterCategories().find((c) => c.id === 'pets'))]);
+    same(store.entries().find((e) => e.id === 'vet').categoryId, 'pets', 'so it’s back if the category is');
+  });
+});
+test('signing in: an account deleted elsewhere comes back closed if something here is in it', async () => {
+  await store.replaceEverything(basics({
+    entries: [entry('pay', { type: 'transfer', categoryId: undefined, toAccountId: 'card' })],
+    repeats: [{ id: 'gym', type: 'expense', units: 1000, categoryId: 'fitness', accountId: 'cash', note: '', every: 'month', anchor: 1, next: '2099-01-01' }],
+  }));
+  const sent = [];
+  const later = Date.now() + 600_000; // deleted ten minutes ago, going by a phone whose clock is well ahead of this one
+  await withServer(({ changes }) => { sent.push(...changes); return {}; }, async () => {
+    await moveIn(theirs(SAM, ['cash', 'card'].map((id) => ({ ...deleted('accounts', id), changed: later }))));
+    same(store.accounts().map((a) => [a.name, a.archived === true]), [['Cash', true], ['Bank account', false], ['Credit card', true]]);
+    same(store.worthOn([today()]), [store.accounts().reduce((sum, a) => sum + store.balance(a.id), 0)]);
+    const back = sent.filter((c) => c.kind === 'accounts' && c.body?.archived);
+    same(back.map((c) => c.id), ['cash', 'card'], 'and on their other devices');
+    same(back.every((c) => c.changed >= later), true, 'where it has to count as later than the deletion');
+  });
+});
+test('syncing: an account deleted elsewhere is gone for good if nothing is in it at the end', async () => {
+  await store.replaceEverything(basics({ entries: [entry('stays', { accountId: 'card' }), entry('goes', { accountId: 'cash' })] }));
+  const parts = [];
+  await withServer(() => parts.shift() ?? {}, async () => {
+    await moveIn(theirs(SAM));
+    // So much news that it comes in two parts. Halfway through, both accounts still have something in them.
+    parts.push({ records: [deleted('accounts', 'card'), deleted('accounts', 'cash')], more: true }, { records: [deleted('entries', 'goes')] });
+    await sync();
+    same([store.accounts().map((a) => [a.id, a.archived === true]), here()], [[['bank', false], ['card', true]], ['stays']]);
+  });
+});
+test('repeats: an account that hasn’t arrived yet is unknown, not “undefined”', async () => {
+  await store.replaceEverything(withMoves());
+  await store.writeQuietly([store.del('accounts', 'bank')]);
+  const words = [repeatsView()].flat(Infinity).map((el) => el.textContent).join(' ');
+  same([words.includes('Unknown'), words.includes('undefined')], [true, false]);
+});
+test('syncing: a batch of long Chinese notes gets through', async () => {
+  await store.replaceEverything(basics());
+  await withServer(() => ({}), async () => {
+    await moveIn(theirs(SAM));
+    // Fewer than 60,000 characters, but more than 64 KB, which is what browsers go by
+    await store.commit(Array.from({ length: 220 }, (_, i) => store.put('entries', entry(`n${i}`, { note: '和同事在老地方吃午饭'.repeat(4) }))));
+    await sync();
+    same([cloudState().offline, cloudState().waiting], [false, 0]);
   });
 });
 

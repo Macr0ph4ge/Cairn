@@ -13,7 +13,7 @@ const TABLES = [...RECORDS, ...LOCAL];
 let db;
 let peers;
 let data = Object.fromEntries(TABLES.map((table) => [table, new Map()]));
-let revision = 0;
+const revisions = Object.fromEntries(TABLES.map((table) => [table, 0])); // each goes up when its table changes
 const listeners = new Set();
 let onQueued = () => {};
 
@@ -30,7 +30,7 @@ export async function openStore(name) {
 async function load() {
   const rows = await db.readAll();
   data = Object.fromEntries(TABLES.map((t) => [t, new Map(rows[t].map((row) => [row.id, row]))]));
-  revision++;
+  for (const table of TABLES) revisions[table] += 1;
 }
 
 /** Brings records saved by the first version up to date. */
@@ -59,16 +59,15 @@ async function write(changes) {
     if (clear) data[table].clear();
     else if (row) data[table].set(row.id, row);
     else data[table].delete(remove);
+    revisions[table] += 1;
   }
-  revision++;
   peers?.postMessage('changed');
   // The queue and the sync position aren't on any screen, so they needn't redraw one.
   if (changes.some((c) => RECORDS.includes(c.table) || c.row?.id === 'device')) announce();
 }
 
 /** Saves changes together, and queues them for the cloud in the same step if it's on. */
-export async function commit(changes) {
-  const at = Date.now();
+export async function commit(changes, at = Date.now()) {
   const queue = cloudLogin() ? changes.filter((c) => RECORDS.includes(c.table)).map((c) => {
     const id = c.row?.id ?? c.remove;
     return put('outbox', { id: `${c.table}/${id}`, table: c.table, record: id, at });
@@ -107,21 +106,25 @@ export const clearOut = () => [
 
 /* ---- Reading ------------------------------------------------------------------------- */
 
-/** Remembers a computed list until the next change. */
-function derived(compute) {
-  let at = -1;
+/** Remembers something computed from these tables until one of them changes. List every table that
+    `compute` reads, or it can go out of date. */
+function derived(tables, compute) {
+  let at;
   let value;
   return () => {
-    if (at !== revision) [value, at] = [compute(), revision];
+    const now = tables.reduce((sum, table) => sum + revisions[table], 0);
+    if (at !== now) [value, at] = [compute(), now];
     return value;
   };
 }
 
 const byOrder = (a, b) => a.order - b.order;
+/** For days, which sort correctly as plain text. With years of entries, localeCompare is much slower. */
+const compare = (a, b) => (a < b ? -1 : Number(a > b));
 
 export const newId = () => crypto.randomUUID();
 export const settings = () => data.settings.get('main');
-export const device = derived(() => ({ ...starterDevice(), ...data.device.get('device') }));
+export const device = derived(['device'], () => ({ ...starterDevice(), ...data.device.get('device') }));
 export const account = (id) => data.accounts.get(id);
 export const category = (id) => data.categories.get(id);
 export const budget = (id) => data.budgets.get(id);
@@ -131,17 +134,24 @@ export const budget = (id) => data.budgets.get(id);
 export const usesAccounts = () => settings()?.useAccounts !== false;
 const inSight = (row) => row.type !== 'transfer' || usesAccounts();
 
-export const accounts = derived(() => [...data.accounts.values()].sort(byOrder));
-export const openAccounts = derived(() => accounts().filter((a) => !a.archived));
-const sortedCategories = derived(() => [...data.categories.values()].sort(byOrder));
+export const accounts = derived(['accounts'], () => [...data.accounts.values()].sort(byOrder));
+export const openAccounts = derived(['accounts'], () => accounts().filter((a) => !a.archived));
+const sortedCategories = derived(['categories'], () => [...data.categories.values()].sort(byOrder));
 export const categoriesOf = (type) => sortedCategories().filter((c) => c.type === type);
-export const budgets = derived(() => [...data.budgets.values()]);
-export const repeats = derived(() =>
-  [...data.repeats.values()].filter(inSight).sort((a, b) => a.next.localeCompare(b.next)));
+export const budgets = derived(['budgets'], () => [...data.budgets.values()]);
+
+/** A category can be deleted on one device while another still has something in it. That counts as
+    Other, as it would have if the category had been deleted here. What's saved stays as it was. */
+const filed = (row) => (row.type === 'transfer' || data.categories.has(row.categoryId) ? row
+  : { ...row, categoryId: FALLBACK[row.type] });
+
+// These two read the settings and categories as well, because inSight and filed do.
+export const repeats = derived(['repeats', 'settings', 'categories'], () =>
+  [...data.repeats.values()].filter(inSight).map(filed).sort((a, b) => compare(a.next, b.next)));
 
 /** All entries, newest first. */
-export const entries = derived(() =>
-  [...data.entries.values()].filter(inSight).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt));
+export const entries = derived(['entries', 'settings', 'categories'], () =>
+  [...data.entries.values()].filter(inSight).map(filed).sort((a, b) => compare(b.date, a.date) || b.createdAt - a.createdAt));
 
 export const entriesIn = (period) => entries().filter((e) => contains(period, e.date));
 export const entriesFor = (accountId) =>
@@ -183,18 +193,24 @@ export function effectOn(accountId, e) {
 }
 
 export function balance(accountId, day = today()) {
-  return entriesFor(accountId)
-    .filter((e) => e.date <= day)
-    .reduce((sum, e) => sum + effectOn(accountId, e), account(accountId)?.opening ?? 0);
+  let total = account(accountId)?.opening ?? 0;
+  for (const e of entries()) if (e.date <= day) total += effectOn(accountId, e);
+  return total;
 }
 
-/** Total across all accounts at the end of each given day. */
+/** Total across all accounts at the end of each given day. The days have to be in order, earliest
+    first, so that going through the entries once is enough for all of them. */
 export function worthOn(days) {
-  const opening = accounts().reduce((sum, a) => sum + a.opening, 0);
-  return days.map((day) => entries().reduce((sum, e) => {
-    if (e.date > day || e.type === 'transfer') return sum;
-    return sum + (e.type === 'income' ? e.units : -e.units);
-  }, opening));
+  const list = entries();
+  let next = list.length - 1; // the oldest, as the newest come first
+  let worth = accounts().reduce((sum, a) => sum + a.opening, 0);
+  return days.map((day) => {
+    for (; next >= 0 && list[next].date <= day; next--) {
+      const { type, units } = list[next];
+      if (type !== 'transfer') worth += type === 'income' ? units : -units;
+    }
+    return worth;
+  });
 }
 
 /** How a budget is doing. `pace` is how much of the period has gone by. Being nearly used up
@@ -232,6 +248,18 @@ export function removeCategory(id, moveTo) {
     .filter((row) => row.categoryId === id)
     .map((row) => put(table, { ...row, categoryId: moveTo, updatedAt: now }));
   return commit([del('categories', id), del('budgets', id), ...refile('entries'), ...refile('repeats')]);
+}
+
+/** An account that's in use can be closed but not deleted. Still, one device can delete an account while
+    another has something new in it. Once everything has arrived, that account comes back as a closed
+    one. gone: [{ was, at }], the accounts deleted elsewhere, as they were here, and when that was. */
+export async function keepUsedAccounts(gone) {
+  const back = gone.filter(({ was: { id } }) => !account(id) && [data.entries, data.repeats]
+    .some((table) => [...table.values()].some((row) => row.accountId === id || row.toAccountId === id)));
+  if (!back.length) return;
+  // The later change wins, so this can't be earlier than the deletion, even if this phone's clock is behind.
+  const now = Math.max(Date.now(), ...back.map(({ at }) => at));
+  await commit(back.map(({ was }) => put('accounts', { ...was, archived: true })), now);
 }
 
 /** Adds the starter categories that came out after these records were started. It happens once,

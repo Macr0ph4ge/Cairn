@@ -180,11 +180,10 @@ export function repeatsView() {
           h('span', { class: 'row-text' },
             h('span', { class: 'row-title' }, rule.note || c?.name || 'Moved money'),
             h('span', { class: 'row-detail' }, `Next ${dayInText(rule.next)}`),
-            h('span', { class: 'row-detail' }, usesAccounts() ? `${EVERY[rule.every]} · ${account(rule.accountId)?.name}` : EVERY[rule.every])),
+            h('span', { class: 'row-detail' }, usesAccounts() ? `${EVERY[rule.every]} · ${account(rule.accountId)?.name ?? 'Unknown'}` : EVERY[rule.every])),
           h('span', { class: 'row-amount', 'data-tone': rule.type === 'income' ? 'good' : null },
             money(rule.type === 'expense' ? -rule.units : rule.units, { symbol: false, sign: rule.type === 'transfer' ? 'none' : 'both' })));
       }))
       : empty('Nothing repeats yet', 'When you add an entry, tap Repeat to have Cairn add it again every week, month or year.')),
   ];
 }
-

@@ -4,7 +4,9 @@
 // wait in a queue and go up when there's a connection, and anything new from your other
 // devices comes down in the same trip.
 
-import { addNewStarters, clearOut, cloudLogin, del, put, record, RECORDS, snapshot, waiting, whenQueued, writeQuietly } from './store.js';
+import {
+  addNewStarters, clearOut, cloudLogin, del, keepUsedAccounts, put, record, RECORDS, snapshot, waiting, whenQueued, writeQuietly,
+} from './store.js';
 
 const BATCH = 400;
 const ROUNDS = 600_000; // how slow to make each password guess for an attacker
@@ -42,7 +44,9 @@ async function call(name, { key, body } = {}) {
       headers: { ...(body && { 'Content-Type': 'application/json' }), ...(key && { Authorization: `Bearer ${key}` }) },
       body: text,
       cache: 'no-store',
-      keepalive: Boolean(text) && text.length < 60_000, // lets a small save finish as the app closes
+      // Lets a small save finish as the app closes. Browsers refuse it over 64 KB, and one Chinese
+      // character takes up three bytes.
+      keepalive: Boolean(text) && encoder.encode(text).length < 60_000,
     });
   } catch {
     throw new CloudError('offline');
@@ -143,7 +147,7 @@ export async function moveIn({ key, me, cursor, records }, { keep = true } = {})
   for (const table of RECORDS) {
     for (const row of mine[table]) if (!known.has(`${table}/${row.id}`)) changes.push(queue(table, row.id));
   }
-  await writeQuietly([...changes, login]);
+  await keepUsedAccounts(await receive(records, [...changes, login]));
   return sync();
 }
 
@@ -203,6 +207,7 @@ async function trip() {
   changed();
   try {
     let more = true;
+    const gone = []; // accounts deleted on another device
     while (more && cloudLogin()) {
       const { key, cursor } = cloudLogin();
       const sending = waiting().slice(0, BATCH);
@@ -210,10 +215,12 @@ async function trip() {
       // Someone may have signed out while that was on its way, here or in another tab. If so, what
       // came isn't for whoever has the phone now.
       if (visit !== started || !cloudLogin() || (cloudLogin().me && cloudLogin().me.id !== reply.me?.id)) return;
-      await take(reply, sending);
+      gone.push(...await take(reply, sending));
       more = reply.more || waiting().length > 0;
     }
     problem = null;
+    if (visit !== started) return; // those accounts aren't for whoever has signed in since
+    await keepUsedAccounts(gone);
     await addNewStarters();
   } catch (error) {
     if (!(error instanceof CloudError)) console.error(error);
@@ -238,7 +245,15 @@ async function take({ records, cursor, me }, sent) {
     changes.push(r.body ? put(r.kind, r.body) : del(r.kind, r.id));
   }
   if (cloudLogin()) changes.push(put('device', { ...cloudLogin(), me, cursor, syncedAt: Date.now() }));
+  return receive(records, changes);
+}
+
+/** Saves the changes that records from the cloud make here. Gives back what keepUsedAccounts needs. */
+async function receive(records, changes) {
+  const gone = records.filter((r) => r.kind === 'accounts' && !r.body)
+    .map((r) => ({ was: record('accounts', r.id), at: r.changed })).filter(({ was }) => was);
   await writeQuietly(changes);
+  return gone;
 }
 
 /** Starts syncing for good: now, after each change, and whenever the app or network returns. */

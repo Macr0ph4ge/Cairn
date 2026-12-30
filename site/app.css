@@ -531,7 +531,6 @@ input[type="search"] { appearance: none; }
 
 .mapping { display: grid; gap: 8px; }
 .mapping .chip.wide { min-height: 50px; background: var(--surface); }
-.preview { display: grid; gap: 2px; }
 
 /* ---- Welcome ----------------------------------------------------------------------------------------------------------------- */
 

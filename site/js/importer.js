@@ -80,17 +80,25 @@ export function guessLayout(rows) {
 
 /* ---- Dates --------------------------------------------------------------------------------- */
 
-const MONTHS = new Map();
-for (const locale of ['en', 'ms', 'id', 'es', 'fr', 'de', 'pt', 'it', 'nl']) {
-  for (const month of ['long', 'short']) {
-    const format = new Intl.DateTimeFormat(locale, { month, timeZone: 'UTC' });
-    for (let m = 0; m < 12; m++) {
-      const name = format.format(Date.UTC(2026, m, 15)).toLowerCase().replace(/\.$/, '');
-      if (!MONTHS.has(name)) MONTHS.set(name, m + 1);
+let months;
+
+/** Which month a name means, from 1 to 12, or undefined if it isn't one. Gathering the names is slow,
+    so it waits until an import needs them instead of holding up the app each time it opens. */
+function monthNumber(word) {
+  if (!months) {
+    months = new Map([['sept', 9]]);
+    for (const locale of ['en', 'ms', 'id', 'es', 'fr', 'de', 'pt', 'it', 'nl']) {
+      for (const month of ['long', 'short']) {
+        const format = new Intl.DateTimeFormat(locale, { month, timeZone: 'UTC' });
+        for (let m = 0; m < 12; m++) {
+          const name = format.format(Date.UTC(2026, m, 15)).toLowerCase().replace(/\.$/, '');
+          if (!months.has(name)) months.set(name, m + 1);
+        }
+      }
     }
   }
+  return months.get(word.toLowerCase());
 }
-MONTHS.set('sept', 9);
 
 function toDay(year, month, day) {
   const y = Number(year) < 100 ? 2000 + Number(year) : Number(year);
@@ -108,9 +116,9 @@ export function readDate(value, order = 'dmy') {
   if (m) return order === 'mdy' ? toDay(m[3], Number(m[1]), Number(m[2])) : toDay(m[3], Number(m[2]), Number(m[1]));
   // 29 Dec 2026 and Dec 29, 2026, with or without a weekday in front
   m = text.match(/(\d{1,2})(?:st|nd|rd|th)?[-\s]+(\p{L}+)\.?,?[-\s]+(\d{4}|\d{2})(?!\d)/u);
-  if (m && MONTHS.has(m[2].toLowerCase())) return toDay(m[3], MONTHS.get(m[2].toLowerCase()), Number(m[1]));
+  if (m && monthNumber(m[2])) return toDay(m[3], monthNumber(m[2]), Number(m[1]));
   m = text.match(/(\p{L}+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/u);
-  if (m && MONTHS.has(m[1].toLowerCase())) return toDay(m[3], MONTHS.get(m[1].toLowerCase()), Number(m[2]));
+  if (m && monthNumber(m[1])) return toDay(m[3], monthNumber(m[1]), Number(m[2]));
   // Raw numbers: days since 1900 from a spreadsheet, or a computer timestamp
   if (/^[2-6]\d{4}(\.\d+)?$/.test(text)) return new Date((Math.floor(Number(text)) - 25_569) * 86_400_000).toISOString().slice(0, 10);
   if (/^1\d{9}(\d{3})?$/.test(text)) {
@@ -166,7 +174,10 @@ const KINDS = [
   ['income', /income|receiv|credit|deposit|earning|pendapatan|pemasukan|收入|수입|ingreso|revenu|einnahme|^in$|^\+$/],
   ['expense', /expens|spen[dt]|debit|withdraw|payment|purchase|perbelanjaan|belanja|pengeluaran|支出|消费|지출|gasto|dépense|ausgabe|^out$|^[-−]$/],
 ];
-const kindOf = (text) => KINDS.find(([, words]) => words.test(plain(text)))?.[0] ?? null;
+function kindOf(value) {
+  const text = plain(value);
+  return KINDS.find(([, words]) => words.test(text))?.[0] ?? null;
+}
 const EARNED = /salary|wage|bonus|payroll|interest|dividend|refund|cash ?back|gaji|工资|薪|奖金|利息|退款/i;
 
 /* ---- Categories and accounts ----------------------------------------------------------------------- */
@@ -334,7 +345,10 @@ export function namesIn(items) {
 export function buildEntries(items, { categoryFor, accountFor, existing, importId, now }) {
   const keyOf = (e) => [e.date, e.type, e.units, e.categoryId ?? '', (e.note ?? '').toLowerCase()].join('|');
   const there = new Map();
-  for (const e of existing) there.set(keyOf(e), (there.get(keyOf(e)) ?? 0) + 1);
+  for (const e of existing) {
+    const key = keyOf(e);
+    there.set(key, (there.get(key) ?? 0) + 1);
+  }
   const entries = [];
   let repeated = 0;
   for (const item of items) {
@@ -346,9 +360,10 @@ export function buildEntries(items, { categoryFor, accountFor, existing, importI
       importId, createdAt: now - item.line, updatedAt: now, // earlier lines count as newer, as in most exports
     };
     if (entry.toAccountId === accountId) continue; // both names were pointed at one account
-    const left = there.get(keyOf(entry)) ?? 0;
+    const key = keyOf(entry);
+    const left = there.get(key) ?? 0;
     if (left > 0) {
-      there.set(keyOf(entry), left - 1);
+      there.set(key, left - 1);
       repeated += 1;
     } else entries.push(entry);
   }

@@ -141,6 +141,7 @@ export function openAccount({ account: existing } = {}) {
 
       async function remove() {
         if (accounts().length === 1) return toast('You need at least one account.');
+        if (!existing.archived && openAccounts().length === 1) return toast('You need at least one open account.');
         const sure = await confirmSheet({
           title: `Delete ${existing.name}?`, body: 'It has no entries, so nothing else changes.', action: 'Delete account', danger: true,
         });
@@ -164,5 +165,3 @@ export function openAccount({ account: existing } = {}) {
     },
   });
 }
-
-

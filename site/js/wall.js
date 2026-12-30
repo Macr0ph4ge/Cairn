@@ -68,22 +68,23 @@ export function wall({ groups, spent, limit = 0, pace = 1, key, href }) {
 
   const full = Math.max(limit, spent) || 1;
   const rise = limit ? Math.max(spent / full, 0.17) : 1; // never too thin to see
-  const spots = shown.length ? pack(shown.map((s) => s.units), SHAPE.width, SHAPE.height * rise) : [];
+  const places = shown.length ? pack(shown.map((s) => s.units), SHAPE.width, SHAPE.height * rise).map(placeAt) : [];
   const fresh = before.key !== key;
   const seconds = { duration: 560, easing: 'cubic-bezier(.2, .8, .2, 1)' };
 
   const bricks = shown.map((s, i) => {
-    const place = placeAt(spots[i]);
+    const place = places[i];
     const brick = h('a', {
       class: 'brick', 'data-hue': s.hue, href: href(s.id), style: { ...place, '--delay': `${i * 45}ms` },
       'aria-label': `${s.name}, ${money(s.units)}, ${Math.round(s.share * 100)}% of spending`,
     }, h('span', { class: 'brick-face' }, icon(s.icon),
       h('span', { class: 'brick-text' }, h('span', {}, s.name), h('strong', {}, h('span', {}, money(s.units, { symbol: false }))))));
     const was = !fresh && before.spots.get(s.id);
-    if (was && was.top !== undefined) brick.animate([was, place], seconds);
+    // Most redraws move nothing, and gliding to the same place would only keep the phone busy.
+    if (was && Object.keys(place).some((side) => was[side] !== place[side])) brick.animate([was, place], seconds);
     return brick;
   });
-  before = { key, spots: new Map(shown.map((s, i) => [s.id, placeAt(spots[i])])) };
+  before = { key, spots: new Map(shown.map((s, i) => [s.id, places[i]])) };
 
   const line = (at, text, onBricks) => h('span', {
     class: onBricks ? 'wall-line over-bricks' : 'wall-line', style: { '--at': percent(at) },

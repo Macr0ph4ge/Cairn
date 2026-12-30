@@ -5,7 +5,7 @@
 // Phones keep using the old copy until VERSION changes. When GitHub deploys, it takes care of that by
 // adding a short code to it. If you upload the folder by hand instead, raise it yourself.
 
-const VERSION = '3.0.1';
+const VERSION = '3.0.2';
 const CACHE = `cairn-app-${VERSION}`;
 
 // './' rather than 'index.html': some hosts redirect the latter, and iOS refuses to open an

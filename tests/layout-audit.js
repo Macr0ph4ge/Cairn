@@ -5,7 +5,7 @@
 // Open the app with ?demo first, so there is something on every screen.
 
 import { today } from '/js/dates.js';
-import { accounts, saveSettings } from '/js/store.js';
+import { accounts, commit, del, entries, put, saveSettings } from '/js/store.js';
 import { contrast } from '/tests/contrast-audit.js';
 
 const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
@@ -125,6 +125,48 @@ async function withoutAccounts() {
   return found;
 }
 
+/** Takes that import out again. The first time the phone won't save, and Cairn has to say so. */
+async function removeImport() {
+  const found = [];
+  const before = entries().length;
+  const remove = async () => {
+    const last = document.querySelector('.toast');
+    await visit('import');
+    button('Remove').click();
+    await until(() => document.querySelector('dialog'));
+    all('dialog button').find((el) => el.textContent === 'Remove').click();
+    await until(() => ![null, last].includes(document.querySelector('.toast')));
+    return document.querySelector('.toast').textContent;
+  };
+  const { delete: works } = IDBObjectStore.prototype;
+  const { error } = console;
+  IDBObjectStore.prototype.delete = () => { throw new Error('refused on purpose'); };
+  console.error = () => {};
+  const refused = await remove();
+  IDBObjectStore.prototype.delete = works;
+  console.error = error;
+  if (refused === 'Removed' || entries().length !== before) found.push(`an import that couldn’t be removed says “${refused}”`);
+  if (await remove() !== 'Removed' || entries().length !== before - 1) found.push('an import can’t be removed');
+  return found;
+}
+
+/** The only open account has to stay, even with nothing in it and others that are closed. */
+async function keepOneOpen() {
+  const mine = accounts();
+  const spare = { id: 'spare', name: 'Spare', kind: 'cash', opening: 0, order: 9, archived: false };
+  await commit([...mine.map((a) => put('accounts', { ...a, archived: true })), put('accounts', spare)]);
+  await visit('account/spare');
+  document.querySelector('[aria-label="Edit account"]').click();
+  await until(() => document.querySelector('dialog'));
+  button('Delete this account').click();
+  await until(() => document.querySelector('dialog .toast') || all('dialog').length > 1);
+  const found = all('dialog').length > 1 ? ['the only open account can be deleted'] : [];
+  for (const open of all('dialog[open]')) open.dispatchEvent(new Event('cancel', { cancelable: true }));
+  await until(() => !document.querySelector('dialog'));
+  await commit([...mine.map((a) => put('accounts', a)), del('accounts', 'spare')]);
+  return found;
+}
+
 export async function audit(textSize) {
   if (textSize) document.documentElement.style.fontSize = `${textSize}px`;
   const found = [];
@@ -162,7 +204,7 @@ export async function audit(textSize) {
     await until(() => !document.querySelector('dialog'));
   }
 
-  found.push(...await withoutAccounts());
+  found.push(...await withoutAccounts(), ...await removeImport(), ...await keepOneOpen());
 
   await visit('');
   document.documentElement.style.fontSize = '';

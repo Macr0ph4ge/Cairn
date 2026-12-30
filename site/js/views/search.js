@@ -10,6 +10,7 @@ let query = ''; // kept so that coming back from an entry shows the same results
 export function searchView() {
   const results = h('div', { class: 'page-inner' });
   const accounts = usesAccounts();
+  let searchable; // what each entry can be found by, gathered for the first search and kept for the rest
   const input = h('input', {
     class: 'field', type: 'search', placeholder: accounts ? 'Note, category, account or amount' : 'Note, category or amount', 'aria-label': 'Search entries',
     autocomplete: 'off', enterkeyhint: 'search', value: query, 'data-key': 'search',
@@ -23,12 +24,15 @@ export function searchView() {
       results.replaceChildren(empty('Find any entry', 'Try a shop, a category, or an amount like 12.50.'));
       return;
     }
-    const found = entries().filter((e) => {
-      const text = [e.note, category(e.categoryId)?.name, ...(accounts ? [account(e.accountId)?.name, account(e.toAccountId)?.name] : [])]
-        .filter(Boolean).join(' ').toLowerCase();
-      const amount = toNumber(e.units).toFixed(2);
-      return words.every((word) => text.includes(word) || amount.startsWith(word.replaceAll(',', '')));
-    });
+    searchable ??= entries().map((e) => ({
+      entry: e,
+      text: [e.note, category(e.categoryId)?.name, ...(accounts ? [account(e.accountId)?.name, account(e.toAccountId)?.name] : [])]
+        .filter(Boolean).join(' ').toLowerCase(),
+      amount: toNumber(e.units).toFixed(2),
+    }));
+    const found = searchable
+      .filter(({ text, amount }) => words.every((word) => text.includes(word) || amount.startsWith(word.replaceAll(',', ''))))
+      .map(({ entry }) => entry);
     const { spent, received } = totals(found);
     results.replaceChildren(...(found.length
       ? [h('p', { class: 'hint', role: 'status' },

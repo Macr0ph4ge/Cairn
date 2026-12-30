@@ -21,9 +21,16 @@ function formatter(options) {
 
 const currencyStyle = (extra) => ({ style: 'currency', currency, currencyDisplay: 'narrowSymbol', ...extra });
 
-/** How many decimals this currency normally shows. */
-export const decimals = (code = currency) =>
-  new Intl.NumberFormat('en', { style: 'currency', currency: code }).resolvedOptions().maximumFractionDigits;
+const places = new Map();
+
+/** How many decimals this currency normally shows. Every amount on screen asks, and finding out
+    is slow, so each currency is only looked up once. */
+export function decimals(code = currency) {
+  if (!places.has(code)) {
+    places.set(code, new Intl.NumberFormat('en', { style: 'currency', currency: code }).resolvedOptions().maximumFractionDigits);
+  }
+  return places.get(code);
+}
 
 const step = () => UNIT / 10 ** decimals();
 
@@ -78,12 +85,18 @@ export function typedFrom(units) {
   return text.replace(/\.0+$/, '');
 }
 
+let choices;
+
+/** Every currency with its name. The list never changes, so it's only put together once. */
 export function currencyChoices() {
-  const names = new Intl.DisplayNames(LOCALE, { type: 'currency' });
-  return Intl.supportedValuesOf('currency')
-    .map((code) => ({ code, name: names.of(code) }))
-    .filter(({ code, name }) => name !== code)
-    .sort((a, b) => a.name.localeCompare(b.name));
+  if (!choices) {
+    const names = new Intl.DisplayNames(LOCALE, { type: 'currency' });
+    choices = Intl.supportedValuesOf('currency')
+      .map((code) => ({ code, name: names.of(code) }))
+      .filter(({ code, name }) => name !== code)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return choices;
 }
 
 export const currencySymbol = () =>

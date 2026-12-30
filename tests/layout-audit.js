@@ -6,6 +6,7 @@
 
 import { today } from '/js/dates.js';
 import { accounts, saveSettings } from '/js/store.js';
+import { contrast } from '/tests/contrast-audit.js';
 
 const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
 
@@ -58,6 +59,23 @@ function clockArea(where) {
     && box.width >= innerWidth * 0.9 && style.backgroundColor.startsWith('rgb(')
     && style.backgroundColor === getComputedStyle(document.documentElement).backgroundColor;
   return fine ? [] : [`${where}: iOS would blur the top of this screen`];
+}
+
+/** Copies added before version 2.2 run under the clock, and nothing stops iOS blurring the top of those.
+    It doesn't show on one plain colour, but anything light smears, so sheets have to start that lower down.
+    On a Pro Max, whose status bar is 62 points tall, the blur ends at 96. */
+function smeared(where) {
+  const page = getComputedStyle(document.documentElement);
+  const seen = new Set();
+  for (let y = parseFloat(page.getPropertyValue('--safe-top')) * 96 / 62 - 1; y > 0; y -= 4) {
+    for (let x = 5; x < innerWidth; x += 10) {
+      let el = document.elementFromPoint(x, y);
+      while (getComputedStyle(el).backgroundColor.endsWith(', 0)')) el = el.parentElement; // see-through
+      seen.add(el);
+    }
+  }
+  return [...seen].filter((el) => contrast(getComputedStyle(el).backgroundColor, page.backgroundColor) > 2)
+    .map((el) => `${where}: iOS would smear the top of ${describe(el)}`);
 }
 
 async function visit(path) {
@@ -121,15 +139,18 @@ export async function audit(textSize) {
     found.push(...clockArea(`${name}, scrolled down`));
   }
 
+  // Which screen, the sheet's name, and what to tap to open it.
   const sheets = [
-    ['', '.plus', 'new entry'], ['budgets', '.gauge', 'budget sheet'], ['budgets', '.heading .link', 'every category'],
-    ['accounts', '.account.new', 'account sheet'], ['categories', '.sort-row .row', 'category sheet'],
+    ['', 'new entry', '.plus'], ['', 'see all categories', '.plus', '.choice.other'], ['budgets', 'budget sheet', '.gauge'],
+    ['budgets', 'every category', '.heading .link'], ['accounts', 'account sheet', '.account.new'], ['categories', 'category sheet', '.sort-row .row'],
   ];
-  for (const [path, opener, name] of sheets) {
+  for (const [path, name, ...taps] of sheets) {
     await visit(path);
-    document.querySelector(opener).click();
-    await until(() => document.querySelector('dialog[open]'));
-    found.push(...problems(name));
+    for (const [i, selector] of taps.entries()) {
+      document.querySelector(selector).click();
+      await until(() => all('dialog[open]').length > i);
+    }
+    found.push(...problems(name), ...smeared(name));
     const dialog = all('dialog[open]').at(-1);
     const panel = dialog.querySelector('.panel');
     const save = panel.querySelector('.save');
@@ -137,7 +158,7 @@ export async function audit(textSize) {
       found.push(`${name}: the save button is below the bottom of the screen`);
     }
     categoriesInView ??= panel.querySelector('.entry-choices')?.querySelectorAll('[data-id]').length;
-    dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    for (const open of all('dialog[open]')) open.dispatchEvent(new Event('cancel', { cancelable: true }));
     await until(() => !document.querySelector('dialog'));
   }
 

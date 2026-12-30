@@ -37,6 +37,7 @@
   --measure: 560px;
   --bar: 50px; /* the title bar, not counting the clock's area above it */
   --clock: calc(var(--safe-top) * 1.16); /* a little extra where the status bar lies over the page */
+  --blurred: calc(var(--safe-top) * 1.55); /* how far down iOS blurs the page there, so nothing light in a sheet may start above it */
   --top: calc(var(--clock) + var(--bar));
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -395,7 +396,7 @@ label.row { cursor: pointer; }
 .sheet[open] { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
 /* The clock's area can't be dimmed, so this starts as the same colour and darkens from there. */
 .sheet::backdrop { background: linear-gradient(var(--stage), #08080c99 130px); animation: appear .2s; }
-.panel { width: 100%; max-width: var(--measure); max-height: calc(100% - var(--safe-top) - 12px); padding: 24px var(--side) calc(14px + var(--safe-bottom)); border-radius: 32px 32px 0 0; background: var(--ground); overflow-y: auto; overscroll-behavior: contain; animation: rise .34s var(--ease); }
+.panel { width: 100%; max-width: var(--measure); max-height: calc(100% - max(var(--safe-top) + 12px, var(--blurred))); padding: 24px var(--side) calc(14px + var(--safe-bottom)); border-radius: 32px 32px 0 0; background: var(--ground); overflow-y: auto; overscroll-behavior: contain; animation: rise .34s var(--ease); }
 .tall .panel { flex: 1; min-height: 0; max-height: none; display: flex; flex-direction: column; padding: 0; border-radius: 0; overflow: hidden; }
 .sheet[data-closing] .panel { animation: sink .2s ease-in forwards; }
 .sheet[data-closing]::backdrop { opacity: 0; transition: opacity .2s; }
@@ -414,9 +415,11 @@ label.row { cursor: pointer; }
 
 /* ---- Adding an entry ---------------------------------------------------------------------------------------------- */
 
-.entry { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.entry-stage { flex: none; padding: calc(var(--clock) + 3px) var(--side) 14px; }
-.entry-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 9px; padding: 0 16px calc(12px + var(--safe-bottom)); }
+/* Where iOS blurs the top of the page, the bar starts lower down. The space under the amount and
+   under Save gives up some room for it, so there are still as many categories to pick from. */
+.entry { --give: min(var(--safe-top), 8px); flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.entry-stage { flex: none; padding: max(var(--clock) + 3px, var(--blurred)) var(--side) calc(14px - var(--give)); }
+.entry-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 9px; padding: 0 16px calc(12px - var(--give) + var(--safe-bottom)); }
 .entry-bar { display: flex; align-items: center; gap: 6px; margin-inline: -10px; }
 .entry-bar .segmented { flex: 1; }
 

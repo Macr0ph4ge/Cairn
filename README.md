@@ -83,9 +83,9 @@ Do this before recording anything. Safari and the installed app keep separate re
 
 ### Added it before version 2.2?
 
-Since iOS 26, the way older versions were set up makes the iPhone blur the top of the app. Version 2.2
-blends the blur into the background. To be rid of it completely the app has to be added again,
-because the iPhone only reads that setting then.
+Since iOS 26, the way older versions were set up makes the iPhone blur the top of the app. Cairn hides
+the blur by keeping that part of the screen plain, which takes up a little room. To be rid of it
+completely the app has to be added again, because the iPhone only reads that setting then.
 
 1. **Deleting the app deletes the records it holds, so make sure they're safe first.** In Cairn, open
    **Settings**. If **Cloud storage** says On, open it and check that everything is saved.

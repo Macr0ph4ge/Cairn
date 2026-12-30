@@ -40,12 +40,13 @@ async function sample(size) {
 }
 
 /** Every screen and sheet: nothing cut off, spilling out or too small to tap, and no blur at the top. */
-async function screens({ width, height, text, mayShorten = false }) {
-  const page = await sample({ width, height });
+async function screens({ width, height, clock, text, mayShorten = false, leastCategories = 0 }) {
+  const page = await sample({ width, height, clock });
   // Arial and Liberation Sans are equally wide, so every computer measures the same thing.
   const { problems, categoriesInView } = await page.run(`
     document.documentElement.style.fontFamily = 'Arial, "Liberation Sans"';
     return (await import('/tests/layout-audit.js')).audit(${text});`);
+  if (categoriesInView < leastCategories) problems.push(`new entry: only ${categoriesInView} categories in view, not ${leastCategories}`);
   return {
     problems: [...problems.filter((p) => !(mayShorten && p.includes(': shortened: '))), ...page.errors],
     note: `${width} × ${height}, ${categoriesInView} categories in view`,
@@ -98,7 +99,8 @@ const MOST_LINES = 20; // one mistake can show up on every screen
 const CHECKS = {
   Server: server,
   App: app,
-  'Screens on a Pro Max': () => screens({ width: 440, height: 894, text: 17 }),
+  'Screens on a Pro Max': () => screens({ width: 440, height: 894, text: 17, leastCategories: 14 }),
+  'Screens on a Pro Max, added before 2.2': () => screens({ width: 440, height: 956, clock: 62, text: 17, leastCategories: 14 }),
   'Screens with the largest text': () => screens({ width: 440, height: 894, text: 23, mayShorten: true }),
   'Screens on a small iPhone': () => screens({ width: 375, height: 667, text: 17, mayShorten: true }),
   'Sharing with someone': () => sharing(chrome),

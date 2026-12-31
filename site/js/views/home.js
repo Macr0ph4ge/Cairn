@@ -52,6 +52,7 @@ export function homeView() {
         key, limit, spent: sums.spent, groups: byCategory(list, 'expense'),
         pace: limit ? budgetStatus(limit, sums.spent, period).pace : 1,
         href: (id) => (id ? `#/category/${encodeURIComponent(id)}/${key}` : '#/insights'),
+        onrest: () => Object.assign(ui, { type: 'expense', span: 'month', day: isNow ? null : period.from }), // the same month there
       })),
     page(
       isNow && backupNudge(),

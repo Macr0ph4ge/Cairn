@@ -157,7 +157,7 @@ export const entriesIn = (period) => entries().filter((e) => contains(period, e.
 export const entriesFor = (accountId) =>
   entries().filter((e) => e.accountId === accountId || e.toAccountId === accountId);
 
-const sumOf = (list) => list.reduce((sum, e) => sum + e.units, 0);
+export const sumOf = (list) => list.reduce((sum, e) => sum + e.units, 0);
 export const spentIn = (list) => sumOf(list.filter((e) => e.type === 'expense'));
 
 /** Money moved between your own accounts is neither spent nor received. */
@@ -183,6 +183,15 @@ export function byCategory(list, type) {
     .map((g) => ({ ...g, share: g.units / all }))
     .sort((a, b) => b.units - a.units);
 }
+
+/** [{ key, note, entries, units, categoryId }], biggest first. Those without a note count as one, and capitals
+    make no difference. There's only a categoryId if they're all in the same one. */
+export const byNote = (list) => [...Map.groupBy(list, (e) => e.note?.trim().toLowerCase() ?? '')]
+  .map(([key, same]) => {
+    const [{ note, categoryId }] = same;
+    return { key, note, entries: same, units: sumOf(same), categoryId: same.every((e) => e.categoryId === categoryId) ? categoryId : undefined };
+  })
+  .sort((a, b) => b.units - a.units);
 
 /** What an entry does to one account: + in, − out. */
 export function effectOn(accountId, e) {

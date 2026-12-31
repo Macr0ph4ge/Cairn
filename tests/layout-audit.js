@@ -4,8 +4,9 @@
 //   (await import('/tests/layout-audit.js')).audit()
 // Open the app with ?demo first, so there is something on every screen.
 
-import { today } from '/js/dates.js';
+import { addDays, today } from '/js/dates.js';
 import { accounts, commit, del, entries, put, saveSettings } from '/js/store.js';
+import { ui } from '/js/ui.js';
 import { contrast } from '/tests/contrast-audit.js';
 
 const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
@@ -150,6 +151,62 @@ async function removeImport() {
   return found;
 }
 
+/** From a year in Insights into a category, through every order, then into one of its months and back. */
+async function lookCloser() {
+  const found = [];
+  const over = () => document.querySelector('.headline-label').textContent;
+  Object.assign(ui, { span: 'year', day: addDays(today(), -40) }); // early in January there's hardly anything in this year
+  await visit('insights');
+  found.push(...problems('a year'));
+  all('.gauge').find((el) => el.textContent.includes('Eating out')).click();
+  await until(() => document.querySelector('.bar-title')?.textContent === 'Eating out');
+  const year = over();
+
+  const select = document.querySelector('[aria-label="Sort entries"]');
+  for (const { value, text } of [...select.options]) {
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
+    await frame();
+    found.push(...problems(text));
+  }
+  document.querySelector('summary.row').click();
+  document.querySelector('.part').click();
+  await until(() => document.querySelector('dialog'));
+  document.querySelector('.save').click();
+  await until(() => !document.querySelector('dialog'));
+  if (!document.querySelector('details[open] .part')) found.push('changing an entry folds up the note it’s under');
+  found.push(...problems('a note’s entries'));
+
+  const chart = document.querySelector('.plot');
+  while (!document.querySelector('.readout-action button')) chart.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+  document.querySelector('.readout-action button').click();
+  await until(() => over() !== year);
+  found.push(...problems('one of its months'));
+  history.back();
+  await until(() => over() === year);
+  Object.assign(ui, { span: 'month', day: null, order: 'highest' });
+  await visit(`entries/expense/${today().slice(0, 7)}`);
+  found.push(...problems('all entries, highest first'));
+  ui.order = 'newest';
+
+  await visit('');
+  document.querySelector('[data-key="prev"]').click();
+  await frame();
+  const month = document.querySelector('.stepper h1').textContent;
+  document.querySelector('.brick[href="#/insights"]').click();
+  await until(() => document.getElementById('view').dataset.view === 'insights');
+  if (document.querySelector('.stepper h1').textContent !== month) found.push('the smallest categories of an earlier month open another month');
+  Object.assign(ui, { month: null, day: null });
+
+  await visit('category/salary');
+  document.querySelector('.plus').click();
+  await until(() => document.querySelector('dialog'));
+  if (document.querySelector('.choice[aria-pressed="true"]')?.dataset.id !== 'salary') found.push('adding to an income category doesn’t start with it');
+  document.querySelector('dialog').dispatchEvent(new Event('cancel', { cancelable: true }));
+  await until(() => !document.querySelector('dialog'));
+  return found;
+}
+
 /** The only open account has to stay, even with nothing in it and others that are closed. */
 async function keepOneOpen() {
   const mine = accounts();
@@ -172,7 +229,10 @@ export async function audit(textSize) {
   const found = [];
   let categoriesInView;
 
-  const screens = ['', 'insights', 'budgets', 'accounts', 'account/bank', `category/eating-out/${today().slice(0, 7)}`, 'settings', 'categories', 'repeats', 'search', 'cloud', 'import'];
+  const screens = [
+    '', 'insights', 'budgets', 'accounts', 'account/bank', `category/eating-out/${today().slice(0, 7)}`, `category/eating-out/${today()}`,
+    `entries/expense/${today().slice(0, 7)}`, 'settings', 'categories', 'repeats', 'search', 'cloud', 'import',
+  ];
   for (const path of screens) {
     await visit(path);
     const name = path || 'home';
@@ -204,7 +264,7 @@ export async function audit(textSize) {
     await until(() => !document.querySelector('dialog'));
   }
 
-  found.push(...await withoutAccounts(), ...await removeImport(), ...await keepOneOpen());
+  found.push(...await lookCloser(), ...await withoutAccounts(), ...await removeImport(), ...await keepOneOpen());
 
   await visit('');
   document.documentElement.style.fontSize = '';

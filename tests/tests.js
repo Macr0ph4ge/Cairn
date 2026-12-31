@@ -6,7 +6,8 @@ import { evaluate, press } from '/js/calc.js';
 import { niceTicks } from '/js/charts.js';
 import { cloudState, moveIn, signOut, sync, whenRepeatsAdded } from '/js/cloud.js';
 import {
-  addDays, addMonths, contains, daysBetween, monthKeyOf, monthPeriod, periodOf, shiftPeriod, today, weekPeriod, yearPeriod,
+  addDays, addMonths, contains, daysBetween, monthKeyOf, monthPeriod, monthsOf, periodNamed, periodOf, shiftPeriod, today, weekPeriod,
+  yearPeriod,
 } from '/js/dates.js';
 import { HUES, sampleData, STARTER_SET, starterAccounts, starterCategories, starterSettings } from '/js/defaults.js';
 import { CATEGORY_ICONS } from '/js/icons.js';
@@ -18,9 +19,10 @@ import { decimals, money, setCurrency, setMasked, toUnits, typedFrom } from '/js
 import { collectDue, following } from '/js/repeats.js';
 import * as store from '/js/store.js';
 import { FileProblem, fromSerial, readPasted, readTables } from '/js/table.js';
+import { route, ui } from '/js/ui.js';
 import { budgetsView } from '/js/views/budgets.js';
 import { homeView } from '/js/views/home.js';
-import { categoryView, insightsView } from '/js/views/insights.js';
+import { categoryView, entriesView, insightsView } from '/js/views/insights.js';
 import { repeatsView } from '/js/views/settings.js';
 import { pack } from '/js/wall.js';
 
@@ -147,6 +149,17 @@ test('dates: weeks and years', () => {
   const config = { monthStart: 25, weekStart: 1 };
   same(periodOf('year', '2026-12-29', config).key, '2027', 'payday year');
   same(shiftPeriod(periodOf('month', '2026-12-29', config), -1, config).key, '2026-12');
+});
+test('dates: a key leads back to the same week, month or year', () => {
+  const config = { monthStart: 25, weekStart: 1 };
+  for (const kind of ['week', 'month', 'year']) {
+    const period = periodOf(kind, '2026-12-29', config);
+    same(periodNamed(period.key, config), period, kind);
+  }
+  same(periodNamed('2026-12-31', config).key, '2026-12-28', 'any day of the week will do');
+  const year = periodNamed('2027', config);
+  const months = monthsOf(year, 25);
+  same([months.length, months[0].from, months.at(-1).to], [12, year.from, year.to]);
 });
 
 /* ---- Repeats ------------------------------------------------------------------------------ */
@@ -275,6 +288,81 @@ test('budgets: states', () => {
   same(store.budgetStatus(1000, 1001, past).state, 'over');
   same(store.budgetStatus(1000, 1000, past).state, 'ok', 'exactly on budget is fine');
   same(store.budgetStatus(1000, 400, past).left, 600);
+});
+
+/* ---- Insights ---------------------------------------------------------------------------------------- */
+
+const draw = (view) => {
+  const screen = document.createElement('div');
+  screen.append(...[view].flat(Infinity).filter(Boolean));
+  return screen;
+};
+const texts = (screen, selector) => [...screen.querySelectorAll(selector)].map((el) => el.textContent);
+const figures = (text) => text.replace(/[^\d.]/g, '');
+const sorter = (screen) => screen.querySelector('[aria-label="Sort entries"]');
+
+test('insights: what opens has the period and the total that were tapped', async () => {
+  await store.replaceEverything(sampleData(today(), 'MYR'));
+  const opened = (view, args) => figures(draw(view(...args)).querySelector('.figure').textContent);
+  let tapped = 0;
+  for (const [monthStart, ago] of [[1, 0], [1, 45], [25, 0]]) {
+    await store.saveSettings({ monthStart });
+    for (const type of ['expense', 'income']) {
+      for (const span of ['week', 'month', 'year']) {
+        Object.assign(ui, { type, span, day: ago ? addDays(today(), -ago) : null });
+        const insights = draw(insightsView());
+        for (const gauge of insights.querySelectorAll('.gauge')) {
+          gauge.click();
+          const [screen, ...args] = route();
+          same([screen, opened(categoryView, args)], ['category', figures(gauge.querySelector('.gauge-value').textContent)], `${type}, ${span}, ${args}`);
+          tapped += 1;
+        }
+        const all = insights.querySelector('.heading a');
+        if (all) same(opened(entriesView, all.hash.split('/').slice(2)), figures(insights.querySelector('.figure').textContent), all.hash);
+      }
+    }
+  }
+  if (tapped < 30) throw new Error(`only ${tapped} categories to tap`);
+  Object.assign(ui, { type: 'expense', span: 'month', day: null });
+});
+test('insights: a category’s entries can be sorted, and added up by note', async () => {
+  const meal = (id, date, note, units, more) => entry(id, { date, note, units, categoryId: 'eating-out', ...more });
+  await store.replaceEverything(basics({
+    entries: [
+      meal('a', '2026-03-02', 'Lunch', 12000), meal('b', '2026-03-05', '', 30000), meal('c', '2026-03-05', 'Dinner', 45500, { createdAt: 2 }),
+      meal('d', '2026-03-20', 'lunch ', 8000), meal('e', '2026-04-01', '', 99000), entry('f', { date: '2026-03-09', units: 500000 }),
+    ],
+  }));
+  const march = draw(categoryView('eating-out', '2026-03'));
+  const sorted = (order) => {
+    sorter(march).value = order;
+    sorter(march).dispatchEvent(new Event('change'));
+    return texts(march, '.row:not(.part) .row-amount').map(figures);
+  };
+  same(texts(march, '.heading h2')[0], '4 entries');
+  same(sorted('newest'), ['8.00', '45.50', '30.00', '12.00']);
+  same(sorted('oldest'), ['12.00', '30.00', '45.50', '8.00']);
+  same(sorted('lowest'), ['8.00', '12.00', '30.00', '45.50']);
+  same(sorted('highest'), ['45.50', '30.00', '12.00', '8.00']);
+  same(sorter(draw(categoryView('groceries', '2026-03'))).value, 'highest', 'the next category keeps that order');
+  same(sorted('notes'), ['45.50', '30.00', '20.00'], 'capitals and spaces don’t matter');
+  same(texts(march, '.part .row-amount'), ['8.00', '12.00'], 'what the two lunches were');
+  const plain = sorter(draw(categoryView('groceries', '2026-03')));
+  same([plain.value, plain.options.length], ['newest', 4], 'nothing to add up without notes');
+  ui.order = 'newest';
+  same(draw(categoryView('eating-out', '2026-04')).querySelector('.headline-note').textContent.replace(/\s/g, ' ').replace(' 2026', ''), 'RM 3.50 more than in March.');
+});
+test('insights: entries dated ahead count, but aren’t compared with days that have been', async () => {
+  const monthStart = Math.min(Number(today().slice(8)), 28); // so that tomorrow is in the same one
+  const before = shiftPeriod(periodOf('month', today(), { monthStart }), -1, { monthStart });
+  await store.replaceEverything(basics({
+    settings: [{ ...starterSettings('MYR'), monthStart }],
+    entries: [entry('now', { date: today() }), entry('soon', { date: addDays(today(), 1), units: 5000 }), entry('then', { date: before.from, units: 4000 })],
+  }));
+  const screen = draw(categoryView('groceries'));
+  same(figures(screen.querySelector('.figure').textContent), '15.00');
+  const note = screen.querySelector('.headline-note').textContent.replace(/\s/g, ' ');
+  if (!/^RM 6\.00 more than by this point in .+\. RM 5\.00 is dated after today\.$/.test(note)) throw new Error(note);
 });
 
 /* ---- With accounts turned off ---------------------------------------------------------------------- */

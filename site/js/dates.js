@@ -77,6 +77,15 @@ export function shiftPeriod(period, n, { monthStart, weekStart }) {
   return monthPeriod(addMonths(period.key, n), monthStart);
 }
 
+/** The period a key stands for: '2026' is a year, '2026-12' a month, and a day the week it's in. */
+export function periodNamed(key, { monthStart, weekStart }) {
+  if (key.length === 4) return yearPeriod(key, monthStart);
+  return key.length === 7 ? monthPeriod(key, monthStart) : weekPeriod(key, weekStart);
+}
+
+export const monthsOf = (year, startDay) =>
+  Array.from({ length: 12 }, (_, i) => monthPeriod(`${year.key}-${pad(i + 1)}`, startDay));
+
 const formats = new Map();
 function format(day, options) {
   const key = JSON.stringify(options);
@@ -101,7 +110,7 @@ export const dayInText = (day, now = today()) =>
 export const fullDay = (day, weekday) =>
   format(day, { ...(weekday && { weekday: 'short' }), day: 'numeric', month: 'short', year: 'numeric' });
 
-const shortDay = (day) => format(day, { day: 'numeric', month: 'short' });
+export const shortDay = (day) => format(day, { day: 'numeric', month: 'short' });
 /** How long ago a moment was: 'just now', '5 minutes ago', 'yesterday', '12 days ago'. */
 export function ago(time, now = Date.now()) {
   const minutes = Math.floor((now - time) / 60_000);

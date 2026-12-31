@@ -117,9 +117,8 @@ export async function startChrome() {
   }
 
   async function close() {
-    send('Browser.close').catch(() => {});
-    await Promise.race([gone, new Promise((done) => setTimeout(done, 5000).unref())]);
-    chrome.kill();
+    chrome.kill(); // asking politely takes seconds, and it has nothing worth keeping
+    await Promise.race([gone, new Promise((done) => setTimeout(done, 5000).unref())]); // files still in use can't be deleted
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {}); // it's only in the temp folder
   }
   return { phone, close };

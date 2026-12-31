@@ -7,7 +7,7 @@ import { guessCurrency, sampleData } from './defaults.js';
 import { cloudState, keepInStep, whenCloudChanges, whenRepeatsAdded } from './cloud.js';
 import { setCurrency, setMasked } from './money.js';
 import { isDemo, isInstalled, isIOS } from './platform.js';
-import { addNewStarters, cloudLogin, device, onChange, openStore, postDue, replaceEverything, settings, usesAccounts } from './store.js';
+import { addNewStarters, category, cloudLogin, device, onChange, openStore, postDue, replaceEverything, settings, usesAccounts } from './store.js';
 import { onRefresh, refresh, route, startRouter } from './ui.js';
 import { accountsView, accountView } from './views/accounts.js';
 import { budgetsView } from './views/budgets.js';
@@ -16,7 +16,7 @@ import { cloudView, joinView } from './views/cloud.js';
 import { openEntry } from './views/entry.js';
 import { homeView } from './views/home.js';
 import { importView } from './views/import.js';
-import { categoryView, insightsView } from './views/insights.js';
+import { categoryView, entriesView, insightsView } from './views/insights.js';
 import { peopleView } from './views/people.js';
 import { searchView } from './views/search.js';
 import { repeatsView, settingsView } from './views/settings.js';
@@ -26,6 +26,7 @@ const SCREENS = {
   '': { title: 'Home', view: homeView, tab: '' },
   insights: { title: 'Insights', view: insightsView, tab: 'insights' },
   category: { title: 'Category', view: categoryView, tab: 'insights' },
+  entries: { title: 'All entries', view: entriesView, tab: 'insights' },
   budgets: { title: 'Budgets', view: budgetsView, tab: 'budgets' },
   accounts: { title: 'Accounts', view: accountsView, tab: 'accounts' },
   account: { title: 'Account', view: accountView, tab: 'accounts' },
@@ -53,7 +54,7 @@ const tabBar = h('nav', { class: 'tabs', 'aria-label': 'Main' },
 /** Adding from an account's or category's page starts with that one filled in. */
 function addEntry() {
   const [name, id] = route();
-  openEntry(name === 'account' ? { accountId: id } : name === 'category' ? { categoryId: id } : {});
+  openEntry(name === 'account' ? { accountId: id } : name === 'category' ? { type: category(id)?.type, categoryId: id } : {});
 }
 
 function applyTheme() {

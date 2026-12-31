@@ -1,17 +1,17 @@
-// Insights: a week, month or year at a glance, and a closer look at one category.
+// Insights: a week, month or year at a glance, and a closer look at one category or every entry.
 
 import { h } from '../dom.js';
 import { asTable, columnChart, legend, lineChart } from '../charts.js';
 import { icon } from '../icons.js';
 import {
-  categoryBlock, dayGroups, empty, figure, gauge, heading, headline, iconButton, innerBar, nativePicker, page, segmented, stage, stepper,
+  categoryBlock, counted, empty, entryList, gauge, heading, headline, iconButton, innerBar, nativePicker, page, segmented, stage, stepper,
 } from '../components.js';
 import {
-  addDays, addMonths, contains, dayInText, dayLabel, daysBetween, lengthOf, monthKeyOf, monthName, monthPeriod, periodLabel, periodOf,
-  shiftPeriod, today, weekdayName,
+  addDays, contains, dayInText, dayLabel, daysBetween, lengthOf, monthName, monthPeriod, monthsOf, periodLabel, periodNamed, periodOf,
+  shiftPeriod, shortDay, today, weekdayName,
 } from '../dates.js';
 import { money } from '../money.js';
-import { budget, budgetStatus, byCategory, category, entries, entriesIn, settings, totals } from '../store.js';
+import { budget, budgetStatus, byCategory, category, entriesIn, settings, sumOf, totals } from '../store.js';
 import { go, refresh, thisMonth, ui } from '../ui.js';
 import { openCategory } from './categories.js';
 
@@ -27,6 +27,7 @@ export function insightsView() {
   const groups = byCategory(list, ui.type);
   const total = groups.reduce((sum, g) => sum + g.units, 0);
   const previous = shiftPeriod(period, -1, config);
+  const then = sumType(entriesIn(upToSamePoint(previous, period, isNow)));
 
   const move = (n) => { ui.day = shiftPeriod(period, n, config).from; refresh(); };
   const picker = period.kind === 'month' && nativePicker('input', {
@@ -52,7 +53,7 @@ export function insightsView() {
         ui.span = span;
         refresh();
       }),
-      headline(TYPES[ui.type], total, comparison(total, period, previous, isNow)),
+      headline(TYPES[ui.type], total, comparison(total, then, previous, isNow)),
       total > 0 && h('section', { 'aria-label': `${TYPES[ui.type]} over time` }, chartOf(period, previous, list, total, isNow))),
     page(total
       ? [ranking(groups, period), facts(list, groups, period, previous, isNow)]
@@ -70,13 +71,13 @@ function upToSamePoint(previous, period, isNow) {
 const nameOf = (previous, isNow) =>
   (previous.kind !== 'week' ? periodLabel(previous) : isNow ? 'last week' : 'the week before');
 
-function comparison(total, period, previous, isNow) {
-  const then = sumType(entriesIn(upToSamePoint(previous, period, isNow)));
+/** `then` is what it came to over the same stretch of the period before. */
+function comparison(total, then, previous, isNow) {
   const name = nameOf(previous, isNow);
   const inName = previous.kind === 'week' ? name : `in ${name}`;
-  if (!then) return `Nothing to compare with ${inName}.`;
-  const gap = total - then;
   const when = isNow ? `by this point ${inName}` : inName;
+  if (!then) return `There was nothing ${when}.`;
+  const gap = total - then;
   if (!gap) return `The same as ${when}.`;
   return `${money(Math.abs(gap))} ${gap > 0 ? 'more' : 'less'} than ${when}.`;
 }
@@ -148,9 +149,8 @@ function weekChart(period, list, total, isNow) {
 
 function yearChart(period, list, total) {
   const { monthStart } = settings();
-  const months = Array.from({ length: 12 }, (_, i) => {
-    const key = `${period.key}-${String(i + 1).padStart(2, '0')}`;
-    const inside = monthPeriod(key, monthStart);
+  const months = monthsOf(period, monthStart).map((inside) => {
+    const { key } = inside;
     const mine = list.filter((e) => contains(inside, e.date));
     return { key, units: sumType(mine), label: monthName(key), tick: monthName(key, 'narrow'), sums: totals(mine) };
   });
@@ -174,18 +174,18 @@ function yearChart(period, list, total) {
 const percent = (share) => (share < 0.01 ? 'Under 1%' : `${Math.round(share * 100)}%`);
 
 function ranking(groups, period) {
-  const month = period.kind === 'month' ? period.key : monthKeyOf(period.to < today() ? period.to : today(), settings().monthStart);
   return h('section', {},
-    heading(ui.type === 'expense' ? 'Where it went' : 'Where it came from'),
+    heading(ui.type === 'expense' ? 'Where it went' : 'Where it came from',
+      h('a', { class: 'link', href: `#/entries/${ui.type}/${period.key}` }, 'All entries')),
     h('div', { class: 'gauges' }, groups.map((g) => gauge({
       picture: g.category.icon,
       hue: g.category.hue,
       title: g.category.name,
-      detail: `${g.count} ${g.count === 1 ? 'entry' : 'entries'}`,
+      detail: counted(g.count),
       value: money(g.units, { symbol: false }),
       note: percent(g.share),
       fill: g.units / groups[0].units,
-      onclick: () => go(`category/${encodeURIComponent(g.category.id)}/${month}`),
+      onclick: () => go(`category/${encodeURIComponent(g.category.id)}/${period.key}`),
     }))));
 }
 
@@ -223,55 +223,101 @@ function facts(list, groups, period, previous, isNow) {
       h('div', {}, h('dt', {}, name), h('dd', {}, h('strong', {}, value), h('span', {}, detail))))));
 }
 
-/* ---- One category ------------------------------------------------------------------ */
+/* ---- A closer look ------------------------------------------------------------------ */
 
-export function categoryView(id, monthKey = thisMonth()) {
+const NOTHING = ['Nothing here', 'Try another period, or add an entry with +.'];
+const inWords = (type, period) => `${TYPES[type]}${period.kind === 'week' ? ',' : ' in'} ${periodLabel(period)}`;
+
+/** The entries of a period that `isMine` picks out, what they come to, and a line on how that compares. */
+function sumUp(period, isMine) {
+  const now = today();
+  const isNow = contains(period, now);
+  const previous = shiftPeriod(period, -1, settings());
+  const list = entriesIn(period).filter(isMine);
+  const total = sumOf(list);
+  const ahead = sumOf(list.filter((e) => e.date > now)); // Insights only counts what's happened so far
+  const then = sumOf(entriesIn(upToSamePoint(previous, period, isNow)).filter(isMine));
+  return {
+    list,
+    total,
+    note: [
+      period.from <= now && comparison(total - ahead, then, previous, isNow),
+      ahead > 0 && `${money(ahead)} is dated after today.`,
+    ].filter(Boolean).join(' '),
+  };
+}
+
+export function categoryView(id, key = thisMonth()) {
   const c = category(id);
   if (!c) return missing('That category is gone', 'insights');
-  const { monthStart } = settings();
-  const period = monthPeriod(monthKey, monthStart);
-  const all = entries().filter((e) => e.categoryId === id);
-  const inMonth = (key) => {
-    const inside = monthPeriod(key, monthStart);
-    return all.filter((e) => contains(inside, e.date));
-  };
-  const sum = (list) => list.reduce((n, e) => n + e.units, 0);
-  const list = inMonth(monthKey);
-  const spent = sum(list);
-  const limit = budget(id)?.units;
-  const status = limit && budgetStatus(limit, spent, period);
-
-  const last = addMonths(monthKey, 5) > thisMonth() ? thisMonth() : addMonths(monthKey, 5);
-  const points = Array.from({ length: 6 }, (_, i) => {
-    const key = addMonths(last, i - 5);
-    return { key, units: sum(inMonth(key)), label: periodLabel(monthPeriod(key, monthStart)), tick: monthName(key, 'short') };
-  });
-
+  const period = periodNamed(key, settings());
+  const isMine = (e) => e.categoryId === id;
+  const { list, total, note } = sumUp(period, isMine);
+  const limit = period.kind === 'month' && budget(id)?.units;
+  const status = limit && budgetStatus(limit, total, period);
   const budgetText = status && (status.state === 'over'
     ? `${money(-status.left)} over a ${money(limit)} budget` : `${money(status.left)} left of ${money(limit)}`);
 
   return [
     stage(
       innerBar(c.name, { fallback: 'insights', action: iconButton('sliders', 'Edit category', () => openCategory({ category: c })) }),
-      h('div', { class: 'with-block' }, categoryBlock(c, 'large'),
-        h('div', { class: 'headline' },
-          h('div', { class: 'headline-label' }, `${c.type === 'expense' ? 'Spent' : 'Received'} in ${periodLabel(period)}`),
-          figure(spent))),
+      h('div', { class: 'with-block' }, categoryBlock(c, 'large'), headline(inWords(c.type, period), total)),
+      note && h('p', { class: 'headline-note' }, note),
       status && h('p', {}, h('span', { class: 'pill', 'data-tone': status.state === 'over' ? 'over' : null },
         icon(status.state === 'over' ? 'alert' : 'meter', 17), budgetText)),
-      h('section', {},
-        columnChart({
-          points, label: `${c.name}, last six months`, height: 158,
-          selected: points.findIndex((p) => p.key === monthKey),
-          resting: { value: '', label: '' },
-          action: {
-            label: 'Show entries',
-            when: (p) => p.key !== monthKey,
-            run: (p) => go(`category/${encodeURIComponent(id)}/${p.key}`, { replace: true }),
-          },
-        }),
-        asTable(['Month', 'Amount'], points.map((p) => [p.label, money(p.units, { symbol: false })])))),
-    page(list.length ? dayGroups(list) : empty('Nothing here this month', 'Pick another month in the chart.')),
+      h('section', {}, overTime(c, period, isMine))),
+    page(list.length ? entryList(list) : empty(...NOTHING)),
+  ];
+}
+
+/** Everything spent or received in a period. */
+export function entriesView(type = 'expense', key = thisMonth()) {
+  const period = periodNamed(key, settings());
+  const { list, total, note } = sumUp(period, (e) => e.type === type);
+  return [
+    stage(innerBar('All entries', { fallback: 'insights' }), headline(inWords(type, period), total, note)),
+    page(list.length ? entryList(list, { mixed: true }) : empty(...NOTHING)),
+  ];
+}
+
+/** Six weeks or months in a row, with this one among them. */
+function around(period) {
+  const config = settings();
+  const current = periodOf(period.kind, today(), config);
+  const later = shiftPeriod(period, 2, config);
+  const last = period.from > current.from ? period : later.from > current.from ? current : later;
+  return Array.from({ length: 6 }, (_, i) => shiftPeriod(last, i - 5, config));
+}
+
+/** A category through the months of a year, or beside the weeks or months around the one on show. */
+function overTime(c, period, isMine) {
+  const isYear = period.kind === 'year';
+  const unit = isYear ? 'month' : period.kind;
+  const points = (isYear ? monthsOf(period, settings().monthStart) : around(period)).map((p) => {
+    const inside = entriesIn(p);
+    return {
+      key: p.key,
+      used: inside.some((e) => e.type !== 'transfer'),
+      units: sumOf(inside.filter(isMine)),
+      label: periodLabel(p),
+      tick: unit === 'week' ? shortDay(p.from) : monthName(p.key, isYear ? 'narrow' : 'short'),
+    };
+  });
+  const used = points.filter((p) => p.used); // those before you started don't count
+  const average = isYear ? sumOf(points) / Math.max(used.length, 1) : 0;
+  return [
+    columnChart({
+      points, average, label: `${c.name}, ${isYear ? 'month by month' : `six ${unit}s`}`, height: 158,
+      selected: isYear ? undefined : points.findIndex((p) => p.key === period.key),
+      resting: { value: money(average), label: 'a month on average' },
+      action: {
+        label: `Open ${unit}`,
+        when: (p) => p.used && p.key !== period.key,
+        // Going from a year to one of its months is a step further in, so Back returns to the year.
+        run: (p) => go(`category/${encodeURIComponent(c.id)}/${p.key}`, { replace: !isYear }),
+      },
+    }),
+    asTable([unit === 'week' ? 'Week' : 'Month', TYPES[c.type]], used.map((p) => [p.label, money(p.units, { symbol: false })])),
   ];
 }
 

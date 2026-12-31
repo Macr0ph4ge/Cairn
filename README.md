@@ -75,6 +75,15 @@ clears your records from the phone, and they come back when you next sign in.
 Turn off **Accounts** in **Settings**. Balances, net worth and moving money disappear from every
 screen. Nothing is deleted, so you can turn it on again at any time.
 
+## See where it goes
+
+In **Insights**, choose a week, month or year and tap a category. It opens with everything in it for
+that period. The button beside the number of entries sorts them by date or by amount, highest or lowest
+first. **Totals by note** adds up the ones with the same note, so you can see what all those lunches come
+to. Tap a note for the entries behind it.
+
+**All entries**, beside **Where it went**, does the same for everything you spent or received.
+
 ## Install it on the iPhone
 
 1. Open the address in Safari.

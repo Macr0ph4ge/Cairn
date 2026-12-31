@@ -56,8 +56,9 @@ let before = { key: null, spots: new Map() }; // where each block was last time,
 /**
  * groups: [{ category, units, share }] biggest first. limit: the budget, or 0 for none.
  * key: which month this is, so blocks only glide between two views of the same one.
+ * onrest: runs before following the block that stands for the smallest categories.
  */
-export function wall({ groups, spent, limit = 0, pace = 1, key, href }) {
+export function wall({ groups, spent, limit = 0, pace = 1, key, href, onrest }) {
   const shown = groups.slice(0, groups.length > MOST ? MOST - 1 : MOST)
     .map((g) => ({ id: g.category.id, name: g.category.name, icon: g.category.icon, hue: g.category.hue, units: g.units, share: g.share }));
   const rest = groups.slice(shown.length);
@@ -75,7 +76,7 @@ export function wall({ groups, spent, limit = 0, pace = 1, key, href }) {
   const bricks = shown.map((s, i) => {
     const place = places[i];
     const brick = h('a', {
-      class: 'brick', 'data-hue': s.hue, href: href(s.id), style: { ...place, '--delay': `${i * 45}ms` },
+      class: 'brick', 'data-hue': s.hue, href: href(s.id), onclick: !s.id && onrest, style: { ...place, '--delay': `${i * 45}ms` },
       'aria-label': `${s.name}, ${money(s.units)}, ${Math.round(s.share * 100)}% of spending`,
     }, h('span', { class: 'brick-face' }, icon(s.icon),
       h('span', { class: 'brick-text' }, h('span', {}, s.name), h('strong', {}, h('span', {}, money(s.units, { symbol: false }))))));

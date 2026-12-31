@@ -6,9 +6,9 @@ import { ACCOUNT_KINDS } from './defaults.js';
 import { dayLabel } from './dates.js';
 import { money, moneyParts } from './money.js';
 import { isIOS } from './platform.js';
-import { account, category, effectOn, spentIn, usesAccounts } from './store.js';
+import { account, byNote, category, effectOn, spentIn, sumOf, usesAccounts } from './store.js';
 import { openEntry } from './views/entry.js';
-import { goBack } from './ui.js';
+import { goBack, ui } from './ui.js';
 
 /* ---- Blocks ----------------------------------------------------------------------- */
 
@@ -146,6 +146,8 @@ export const empty = (title, text, action) =>
 
 /* ---- Entries ---------------------------------------------------------------------- */
 
+export const counted = (n) => `${n.toLocaleString()} ${n === 1 ? 'entry' : 'entries'}`;
+
 /** One entry. Seen from an account's page, the amount shows what it did to that account. */
 function entryRow(e, { accountId }) {
   const isMove = e.type === 'transfer';
@@ -166,11 +168,11 @@ function entryRow(e, { accountId }) {
 
 const PAGE = 120;
 
-/** Entries grouped by day, newest first, with each day's spending beside its heading. */
+/** Entries grouped by day, in the order they come, with each day's spending beside its heading. */
 export function dayGroups(list, options = {}) {
   const box = h('div', { class: 'days' });
   let shown = 0;
-  const more = h('button', { class: 'button soft', onclick: () => add() }, 'Show older entries');
+  const more = h('button', { class: 'button soft', onclick: () => add() }, 'Show more entries');
   function add() {
     let end = Math.min(shown + PAGE, list.length);
     while (end < list.length && list[end].date === list[end - 1].date) end++; // never split a day
@@ -189,4 +191,84 @@ export function dayGroups(list, options = {}) {
   }
   add();
   return box;
+}
+
+/** Entries, or what they add up to by note, with a bar under each to compare it with the biggest. */
+function bySize(items, mixed) {
+  const total = sumOf(items);
+  const most = Math.max(...items.map((item) => item.units));
+
+  const row = (tag, item, title, detail, onclick) => {
+    const c = category(item.categoryId);
+    const share = item.units / total;
+    return h(tag, { class: 'row sized', 'data-hue': c?.hue ?? 'slate', style: { '--size': percent(item.units / most) }, onclick },
+      mixed && categoryBlock(c, 'small'),
+      h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, title), detail && h('span', { class: 'row-detail' }, detail)),
+      h('span', { class: 'row-text' },
+        h('span', { class: 'row-amount' }, money(item.units, { symbol: false })),
+        share >= 0.01 && h('span', { class: 'row-detail' }, `${Math.round(share * 100)}%`)));
+  };
+
+  const single = (e) => {
+    const [title, ...rest] = new Set([e.note, mixed && category(e.categoryId)?.name, dayLabel(e.date)].filter(Boolean));
+    return row('button', e, title, rest.join(' · '), () => openEntry({ entry: e }));
+  };
+
+  /** Everything with the same note as one row, which opens to show the entries themselves. */
+  const group = (g) => h('details', {
+    open: ui.unfolded.has(g.key), ontoggle: ({ target }) => ui.unfolded[target.open ? 'add' : 'delete'](g.key),
+  },
+  row('summary', g, g.note?.trim() || 'No note', [counted(g.entries.length), icon('down', 14)]),
+  g.entries.map((e) => h('button', { class: 'row part', onclick: () => openEntry({ entry: e }) },
+    h('span', { class: 'row-title' }, [!g.categoryId && category(e.categoryId)?.name, dayLabel(e.date)].filter(Boolean).join(' · ')),
+    h('span', { class: 'row-amount' }, money(e.units, { symbol: false })))));
+
+  const draw = (item) => {
+    const [first, second] = item.entries ?? [item];
+    return second ? group(item) : single(first);
+  };
+
+  const card = h('div', { class: 'card sizes' });
+  const more = h('button', { class: 'button soft', onclick: () => add() }, 'Show more entries');
+  let shown = 0;
+  function add() {
+    card.append(...items.slice(shown, shown + PAGE).map(draw));
+    shown += PAGE;
+    if (shown >= items.length) more.remove();
+  }
+  const box = h('div', { class: 'days' }, card, more);
+  add();
+  return box;
+}
+
+/** The ways to look at a list that comes newest first. */
+const ORDERS = {
+  newest: ['Newest first', (list) => dayGroups(list)],
+  oldest: ['Oldest first', (list) => dayGroups(list.toReversed())],
+  highest: ['Highest first', (list, mixed) => bySize(list.toSorted((a, b) => b.units - a.units), mixed)],
+  lowest: ['Lowest first', (list, mixed) => bySize(list.toSorted((a, b) => a.units - b.units), mixed)],
+  notes: ['Totals by note', (list, mixed) => bySize(byNote(list), mixed)],
+};
+
+/** Entries that were all spent, or all received, in an order you can choose. `mixed` is for when they come
+    from several categories, so that each one shows its own. */
+export function entryList(list, { mixed = false } = {}) {
+  const orders = Object.keys(ORDERS).filter((key) => key !== 'notes' || list.some((e) => e.note));
+  const name = h('span', {});
+  const box = h('div', {});
+  const select = nativePicker('select', {
+    'aria-label': 'Sort entries', value: orders.includes(ui.order) ? ui.order : 'newest',
+    onchange: () => { ui.order = select.value; fill(); },
+  }, orders.map((key) => h('option', { value: key }, ORDERS[key][0])));
+  function fill() {
+    const [text, draw] = ORDERS[select.value];
+    name.textContent = text;
+    box.replaceChildren(draw(list, mixed));
+  }
+  fill();
+  return h('section', {},
+    h('div', { class: 'heading' },
+      h('div', {}, h('h2', {}, counted(list.length)), list.length > 1 && h('p', {}, `${money(sumOf(list) / list.length)} each on average`)),
+      h('div', { class: 'chip' }, icon('sort', 18), name, select)),
+    box);
 }

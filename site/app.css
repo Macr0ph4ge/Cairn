@@ -4,8 +4,8 @@
    - Block colours belong to categories and never change, so groceries always look the same.
    - A theme colours everything around them: the stage at the top, the page and the buttons.
 
-   Both are muted, like stone and pigment. Only the wall, the gauges and a chosen tile show a
-   block colour at full strength. Everywhere else it's a pale tint. */
+   Both are muted, like stone and pigment. Only the wall, the gauges, a chosen tile and the thin
+   bars under sorted entries show a block colour at full strength. Everywhere else it's a pale tint. */
 
 :root {
   color-scheme: light dark;
@@ -230,6 +230,9 @@ button.icon-button:active { background: color-mix(in oklab, currentColor 14%, tr
 .heading h2 { font-size: 1.125rem; font-weight: 700; letter-spacing: -.015em; }
 .heading.small h2 { font-size: .9375rem; font-weight: 650; letter-spacing: 0; }
 .heading > span { color: var(--ink-soft); font-size: .875rem; font-variant-numeric: tabular-nums; }
+.heading p { color: var(--ink-soft); font-size: .8125rem; }
+.heading:has(.chip) { align-items: center; padding-right: 0; }
+.heading .chip { flex: none; }
 
 .card { background: var(--surface); border-radius: 24px; overflow: hidden; }
 
@@ -273,6 +276,24 @@ label.row { cursor: pointer; }
 .row-value { max-width: 44vw; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .days { display: grid; gap: 18px; }
+.heading:has(.chip) + div > .days:has(> section) { padding-top: 8px; }
+
+/* Entries by size. The bar under each one compares it with the biggest. */
+.sizes { padding-block: 4px 12px; }
+.row.sized { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; min-height: 0; padding: 11px 16px 6px; }
+.row.sized:has(> .block) { grid-template-columns: 36px minmax(0, 1fr) auto; padding-left: 12px; }
+.row.sized::before, .row.part::before { content: none; }
+.row.sized::after { content: ""; grid-column: -3 / -1; width: var(--size); min-width: 4px; height: 4px; border-radius: 2px; background: var(--hue); }
+.sized > .row-text:last-child { justify-items: end; }
+summary.row { cursor: pointer; }
+summary.row::-webkit-details-marker { display: none; }
+summary.row:active { background: var(--well); }
+.sized .row-detail .icon { display: inline-block; margin-left: 3px; vertical-align: -3px; }
+[open] > .sized .row-detail .icon { rotate: 180deg; }
+.row.part { grid-template-columns: minmax(0, 1fr) auto; min-height: 44px; padding: 0 16px 0 28px; font-size: .9375rem; }
+.sized:has(> .block) ~ .part { padding-left: 72px; }
+.part :is(.row-title, .row-amount) { font-weight: 550; }
+.part .row-title { color: var(--ink-soft); }
 
 .soon { display: flex; gap: 10px; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
 .soon::-webkit-scrollbar { display: none; }
@@ -333,7 +354,7 @@ label.row { cursor: pointer; }
 .chart { --chart-ink: var(--ink); --chart-soft: var(--ink-soft); --chart-line: var(--line); --chart-ground: var(--surface); }
 .stage .chart, .stage .legend, .stage .as-table { --chart-ink: #FFFFFF; --chart-soft: var(--on-stage-soft); --chart-line: color-mix(in oklab, #FFFFFF 17%, transparent); --chart-ground: var(--stage); }
 .plot { display: block; width: 100%; touch-action: pan-y; border-radius: 6px; cursor: pointer; overflow: visible; user-select: none; -webkit-user-select: none; }
-.plot text { fill: var(--chart-soft); font-size: .6875rem; font-variant-numeric: tabular-nums; }
+.plot text { fill: var(--chart-soft); font-size: min(.6875rem, 13.5px); /* any larger and an average runs off the screen */ font-variant-numeric: tabular-nums; }
 .plot .strong { fill: var(--chart-ink); font-weight: 650; }
 .plot .grid { stroke: var(--chart-line); stroke-width: 1; }
 .plot .baseline { stroke: color-mix(in oklab, var(--chart-ink) 34%, transparent); stroke-width: 1; }

@@ -8,6 +8,8 @@ export const ui = {
   span: 'month', // Insights: week, month or year
   day: null, // Insights: any day inside the period on show
   type: 'expense', // Insights: spent or received
+  order: 'newest', // a category's entries: one of ORDERS in components.js
+  unfolded: new Set(), // the notes whose entries are showing, so they still are after changing one
 };
 
 export const thisMonth = () => monthKeyOf(today(), settings().monthStart);
@@ -28,6 +30,7 @@ export const route = () => location.hash.replace(/^#\//, '').split('/').map(deco
 
 export function go(path, { replace = false } = {}) {
   scrolls.set(depth, scrollY);
+  ui.unfolded.clear();
   if (replace) history.replaceState({ depth }, '', `#/${path}`);
   else history.pushState({ depth: ++depth }, '', `#/${path}`);
   render();
